@@ -30,5 +30,5 @@ side channels. The idempotency memory and the metrics live in the server process
 
 ## Supported versions
 
-Only the latest commit of the default branch. Pre-release: the API under `/v1` is stable within a
-minor series once a release is cut, and no release has been cut.
+Only the latest commit of the default branch and the latest release. v0.1.0 is an Alpha pre-release: the
+API under `/v1` is meant to be stable within a minor series, but an Alpha may still change it.

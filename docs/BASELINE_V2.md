@@ -19,10 +19,10 @@ every number here is exploratory and none can decide a default. The held-out gat
   questions are asked in the other language than their document. This is the conclusion of
   [ADR 0018](adr/0018-hard-set-gate-and-reranker.md) again, now on corrected labels.
 - **The mini set cannot separate dense from hybrid**: both score 1.000 on every metric (saturated).
-- **Reranking is not re-measured on version 2.** The resource gate refused it: both models together
-  peak at about 2.5 GiB and the rule is "peak plus 1 GiB of headroom" (3.5 GiB available), while the
-  machine had about 2.7 GiB. The earlier measurement on version 1 is reproduced below (+0.16 nDCG@10 on
-  dense, +0.37 on hybrid, hard dev) and is clearly marked as version 1.
+- **Reranking was measured on version 2 later (2026-11-29)** once the machine had the memory for it (both
+  models peak near 2.4 GiB; the rule is "peak plus 1 GiB of headroom"): on hard dev it raises nDCG@10 from
+  0.826 to 0.994 on dense (+0.17) and from 0.625 to 0.994 on hybrid (+0.37), at about 2.6 s a search instead
+  of 15 ms. Version 1 figures are kept below and marked. See the section "Reranking".
 - **The label corrections moved the numbers by at most a few hundredths**, and every bit of the
   movement is explained by the questions that were corrected (see below). Retrieval itself did not change.
 
@@ -182,13 +182,42 @@ Latency per stage, p50 / p95:
 
 ## Reranking
 
-#### reranking, hard v2, dev (this baseline)
+#### reranking, hard v2, dev (this baseline; run 2026-11-29)
 
-not run: the resource gate refused it
+`rerank_bakeoff.py --dataset retrieval_hard_v2.json --include-unreviewed --split dev`: 53 answerable
+dev questions, top_k 10, candidate pool 30, `bge-reranker-v2-m3-int8`, labels unreviewed (so exploratory).
+The held-out split was not read. `\*` the interval of the paired difference excludes zero.
 
-#### reranking, mini v2, dev (this baseline)
+| mode | n | metric | reranking off | reranking on | difference [95 % CI] |
+|---|---|---|---|---|---|
+| dense | 53 | hit@1 | 0.698 | 0.981 | +0.283 [+0.170, +0.415] \* |
+| dense | 53 | evidence@5 | 0.915 | 1.000 | +0.085 [+0.019, +0.170] \* |
+| dense | 53 | MRR@10 | 0.788 | 0.991 | +0.203 [+0.124, +0.297] \* |
+| dense | 53 | nDCG@10 | 0.826 | 0.994 | +0.168 [+0.105, +0.248] \* |
+| hybrid | 53 | hit@1 | 0.528 | 0.981 | +0.453 [+0.321, +0.585] \* |
+| hybrid | 53 | evidence@5 | 0.632 | 1.000 | +0.368 [+0.245, +0.491] \* |
+| hybrid | 53 | MRR@10 | 0.581 | 0.991 | +0.410 [+0.291, +0.527] \* |
+| hybrid | 53 | nDCG@10 | 0.625 | 0.994 | +0.369 [+0.265, +0.476] \* |
 
-not run: the resource gate refused it
+| mode | search p50 / p95 off (ms) | search p50 / p95 on (ms) | rerank stage p50 / p95 (ms) |
+|---|---|---|---|
+| dense | 15 / 18 | 2592 / 3768 | 2573 / 3742 |
+| hybrid | 17 / 20 | 2567 / 3268 | 2548 / 3233 |
+
+Peak resident memory of the process with both models loaded: 2389 MiB. No search skipped
+the reranker (no `rerank_skipped` fallback).
+
+Reading: on this set the reranker lifts every metric clearly (dense nDCG@10 0.826 to 0.994, hybrid 0.625 to
+0.994) and makes hybrid and dense equal, because both hand the same candidate pool to it. The price is a
+search of about 2.6 s at p50 (3.3 to 3.8 s at p95) instead of about 15 ms, and a 2.4 GiB peak instead of
+about 1.5 GiB. The scores after reranking are close to the ceiling of a small, artificial set (26 short
+documents), so the size of the gain should not be read as what a real corpus would show; and the labels
+are unreviewed. The **mini v2** set was not run (it is saturated for dense and hybrid, and could only show a
+loss).
+
+#### reranking, mini v2, dev
+
+not run (saturated: it cannot show a gain; see above)
 
 #### reranking, hard v1, dev (earlier measurement, version 1 labels)
 
@@ -230,11 +259,11 @@ Peak resident memory of the process with both models loaded: 2492 MiB.
 
 Peak resident memory of the process with both models loaded: 2513 MiB.
 
-The reranker (`bge-reranker-v2-m3-int8`) stays **off by default** ([ADR 0014](adr/0014-reranker-off-by-default.md)).
-On version 1 labels it raised the hard dev scores a great deal and slowed a search from about 20 ms to
-about 3.3 s (p50) with a 2.5 GiB peak; on the saturated mini set it could only lose. Nothing here
-changes that decision, and the version 2 run is a blocker only for restating the numbers, not for the
-release.
+The reranker (`bge-reranker-v2-m3-int8`) stays **optional and off by default**, and **dense stays the default
+mode** ([ADR 0014](adr/0014-reranker-off-by-default.md)). The version 2 run agrees with version 1: a large
+gain on the hard set, paid for with about 2.6 s a search and 2.4 GiB. The gain is real on this set but the set
+is small and the labels unreviewed, and a machine of 8 GiB that also runs a model cannot afford the memory
+by default; whoever has the memory turns it on (`[rerank] enabled = true`).
 
 ## Version 1 against version 2, and why they differ
 
@@ -335,7 +364,7 @@ How to read it:
 - The process that ingested a corpus, loaded the model and ran all three modes peaked at **1.5 GiB**
   (1516 to 1546 MiB across the runs). The one-hour search soak of [TESTING.md](TESTING.md) stayed between
   1.10 and 1.16 GiB for the serving process alone.
-- Reranking: 2.5 GiB peak and about 3.3 s per search on this CPU (version 1 run above).
+- Reranking: 2.4 GiB peak and about 2.6 s per search at p50 on this CPU (version 2 run above; version 1 gave 2.5 GiB and 3.3 s).
 
 ## Limits of this evidence
 
@@ -346,7 +375,7 @@ How to read it:
 3. The mini set is **saturated** for dense and hybrid; it can only detect a regression, not a gain.
 4. The same code scored both versions; the comparison tells what the labels did, not what the system does
    on real documents.
-5. Reranking on version 2 was not measured (resource gate); the version 1 figures are not restated.
+5. Reranking on version 2 was measured on the hard set only (dev split, 53 questions); the reranked scores are near the ceiling of this small set. Mini v2 was not run.
 6. The test splits were read through the counted guard; no parameter, threshold or algorithm was
    changed after seeing them.
 

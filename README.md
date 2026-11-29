@@ -3,15 +3,17 @@
 Modular, local-first RAG engine for reliable knowledge retrieval, evidence-grounded
 generation, and reproducible evaluation.
 
-> **Status: functionally complete, quality not yet accepted.** Ingestion, hybrid retrieval,
-> reranking, context assembly, cited answers with refusals, a command line, an HTTP API,
-> an evaluation toolbox, backup and restore and a Docker image all exist and are tested without
-> any model or network. What is **not** established: the sufficiency gate refuses 73 % of
-> unanswerable questions on held-out (unreviewed) data against a 90 % target; no language model has
-> been run through the pipeline on this project's reference machine, so faithfulness, hallucination
-> rate and answer latency are unmeasured; and the evaluation labels have not been reviewed by a
-> person. [docs/TESTING.md](docs/TESTING.md) lists every criterion with its evidence and every one
-> that is open. Licensed under the [MIT licence](LICENSE).
+> **Status: v0.1.0 Alpha (pre-release).** The engine is functionally complete and installable:
+> ingestion, hybrid retrieval, optional reranking, context assembly, cited answers with refusals, a
+> command line, an HTTP API, an evaluation toolbox, backup and restore and a Docker image, all
+> tested without any model or network (2250+ tests, strict typing, architecture contracts in CI).
+> **Quality is not accepted yet**, and the release says so: the sufficiency gate refuses 72.5 % of
+> unanswerable questions on held-out data against a 90 % target; the evaluation labels (185 questions)
+> have not been reviewed by a person; a real language model was run end to end once (a hosted model,
+> `openai/gpt-oss-20b` through Groq, 14 questions, 14 of 14 as expected, which proves nothing for other
+> models), and a local Ollama model never; one embedding query is served at a time (simultaneous
+> searches get a retryable `503`). [docs/RELEASE.md](docs/RELEASE.md) lists every open item and
+> [docs/ROADMAP.md](docs/ROADMAP.md) what comes after. Licensed under the [MIT licence](LICENSE).
 
 ## What it does
 
@@ -54,7 +56,20 @@ Markdown, HTML and plain text work out of the box. Optional formats are separate
 | exact token counting | `uv sync --extra tokenizers` | counts with a local `tokenizer.json` |
 | ONNX embeddings | `uv sync --extra onnx` | in-process, offline; the recommended default model is `intfloat/multilingual-e5-small` ([ADR 0012](docs/adr/0012-embedding-default-evaluation.md)) |
 
-## Quick start
+## Install
+
+From a GitHub release (the wheel is attached to it; the package is not published to PyPI):
+
+```bash
+uv tool install "independent_rag_engine-0.1.0-py3-none-any.whl[api,onnx]"   # or: pip install "...whl[api,onnx]"
+rag --version                                                              # rag 0.1.0
+rag init --dir ~/rag-workspace
+```
+
+Check a download against `SHA256SUMS` first (`sha256sum -c SHA256SUMS`). The extras are optional:
+`api` (HTTP server), `onnx` (in-process embeddings), `pdf`, `docx`, `tokenizers`.
+
+## Quick start (from source)
 
 ```bash
 git clone https://github.com/puchkovs/independent-rag-engine.git
@@ -161,6 +176,7 @@ eval/datasets/     versioned question sets
 - [Security policy and threat model](SECURITY.md)
 - [Provenance of the code, data and models](PROVENANCE.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md) and [SBOM](sbom.cdx.json)
+- [Release notes v0.1.0](docs/RELEASE_NOTES_v0.1.0.md), [release state and open items](docs/RELEASE.md) and [roadmap after v0.1.0](docs/ROADMAP.md)
 - [Testing](docs/TESTING.md)
 - [Phase 4 embedding measurements](docs/EMBEDDING_BAKEOFF.md)
 - [Retrieval evaluation](docs/RETRIEVAL_EVALUATION.md)
