@@ -1,8 +1,9 @@
 # Verifying a real language model
 
-Nothing in the test suite or in the published metrics comes from a real chat model: the pipeline
-has been exercised with scripted and stub models only. This page says what is needed to measure a
-real one and how, so the run is reproducible on another machine.
+The test suite uses scripted and stub models. Two real checks exist: a **hosted** run (done on
+2026-11-29, one model through one provider, see "Fourth real run" below) and a **local** run through
+Ollama (**not done**: the memory gate refused it). This page says what is needed to measure a local
+model and how, so the run is reproducible on another machine. A hosted result is not a local one.
 
 ## State on the reference machine (2026-11-28)
 
@@ -128,17 +129,68 @@ What the report could not show, and now does: the text of a rejected reply (opt-
 (`reason=short|sentinel_mix|repetition`, `plain=<characters>`), the phase of a timeout, and every call, retry,
 429 and wait counted where they happen (`numbers.provider`).
 
-Fourth run (same limits; the report path is new so nothing is overwritten):
+### Fourth real run: the hosted check passed (2026-11-29)
+
+The command that produced it (the key stays in the owner's environment; the report path is new each run):
 
 ```bash
-export GROQ_API_KEY=...        # supplied by the owner; read from the environment only
-uv run python eval/scripts/llm_e2e.py --approved \
-    --embed-dir data/models/multilingual-e5-small/<revision> \
+uv run python eval/scripts/llm_e2e.py --approved --embed-dir data/models/multilingual-e5-small/<revision> \
     --base-url https://api.groq.com/openai/v1 --model openai/gpt-oss-20b --api-key-env GROQ_API_KEY \
     --max-new-tokens 1024 --tokens-per-minute 6000 --requests-per-minute 20 --min-interval-s 3 \
     --max-retries 2 --max-retry-wait-s 90 --connect-timeout-s 15 --stop-after-blocked 3 \
     --output eval_runs/llm_e2e_groq_round4.json
 ```
+
+**Scope of what this proves.** The whole pipeline, as of commit 6114eac, worked end to end against the
+hosted model **`openai/gpt-oss-20b` through Groq's OpenAI-compatible endpoint**, on the public synthetic
+corpus `eval/corpus/mini_v1` (18 documents) and 14 questions of `retrieval-mini@v2` (8 answerable, 6
+unanswerable). It says nothing about other models, other providers or a local Ollama server (the native
+adapter, `keep_alive`, a resident model's memory, the resource gate with a model loaded). Limits of the
+evaluation: 14 questions, labels all `unreviewed`, a lexical judge (not a semantic or human evaluation), and
+an **uncalibrated** sufficiency gate (all 14 answers carry that warning, so weak evidence was not refused
+before generation; the refusals came from the model).
+
+Report `eval_runs/llm_e2e_groq_round4.json` (paced at 6000 tokens and 20 requests a minute, 3 s apart, 2
+retries, 15 s connection timeout): state `completed`, `all_passed: true`, 11 of 11 cases and 14 of 14
+questions `PASS` (8 of 8 answerable answered with valid citations, 6 of 6 unanswerable ended as
+insufficient evidence); no error, no rate limit (0 of 24 calls), no connection timeout, no retry; streaming
+and cancellation passed, as did the wrong-key, unknown-model and unreachable-server cases. Latency per
+question p50 0.88 s, p95 3.26 s, maximum 6.59 s (pacing excluded). Resources: peak RSS 1175 MiB, lowest
+available memory 2270 MiB (swap was already full before the run, 4095 MiB), descriptors 4 to 14 (10 at the
+end), threads 6 to 13 (12 at the end), RSS 408 MiB at the end. The memory watchdog did not trip.
+
+**The conditional metrics (1.0 on correctness, faithfulness, citation precision) hold for 14 questions
+judged lexically; they are not a quality claim.** The rates over every question are in
+`numbers.quality_exploratory.end_to_end`: coverage, success and fully-correct all 1.0, error rate 0.0.
+
+**Accounting, cross-checked.** 24 provider calls = 18 generation attempts for the 14 questions (4 questions
+needed a second attempt) + 1 stream + 1 cancelled stream + 1 request after the cancellation + 3
+provider-failure cases (401, 404, no connection); retries 0, so the resilience layer added none. The 17036
+tokens in `numbers.tokens_spent` of this report are the **14 questions only** (14586 prompt + 2450
+completion, equal to the sum of the per-question lines); the streamed answer and the request after the
+cancellation spent more and were not in that total (a defect of the script, fixed after this run: the report
+now has `tokens_questions` and a `tokens_spent` that includes them; the cancelled stream's own tokens remain
+unknown). Pacing waited 456 s in total: it reserves the prompt plus the 1024-token allowance for every request
+(about 2.7K), while a request really cost about 1K, so a paced run takes longer than it must.
+
+**The cost of the pinned prompt and the strict validator (TD-1, TD-2 in [RELEASE.md](RELEASE.md)).** Four
+questions were rejected once and passed on the second attempt; the report holds the rejected replies:
+
+| Question | Rejected first reply (excerpt) | Why | Second attempt |
+|---|---|---|---|
+| `en-k2` | `HTTP status 429. [E1]` (non-breaking spaces) | `reason=short`, 16 characters without the marker, floor 20 | 79 characters, passed |
+| `en-p1` | `14 days【E1】` (narrow no-break space) | `reason=short`, 11 characters; and the marker is not `[E1]` | 63 characters, passed |
+| `en-k1` | `Nightly backups are scheduled at 02:30 UTC【E1】, and in the Russian policy they are listed as 03:10 Moscow time【E2】.` | `E_CITATION_INVALID`: full-width brackets `【E1】` are not the marker `[E1]`, so the reply cites nothing | 52 characters, passed |
+| `en-k4` | `LANTERN-GUEST changes its password every **Monday**【E1】` | `E_CITATION_INVALID`, the same marker form | 29 characters, passed |
+
+So the rejections are real and reproducible on this model: two correct terse replies under the floor of 20
+characters, and the model writing citations as `【E1】` (3 of the 4 retried replies). The validator was
+**not** changed, the prompt `answer.v1` was not changed and the floor was not lowered, to keep the metrics
+honest. The extra generation cost of the 4 retries: 4 more calls of 24, 4 more attempts of 18, about 605 of
+2450 completion tokens (the rejected replies' own) and, as two-attempt totals, about 3.3K prompt tokens (half
+of 1634 + 1679 + 1632 + 1631), together roughly 3.9K of the 17.0K tokens of the questions (23 %). The retry
+hint (a complete sentence) was only sent after a too-short reply; the citation retries had no hint and passed
+at temperature 0.3.
 
 The report is rewritten after every case and question and holds RSS, free memory, swap, descriptors and threads
 for every stage. Each case ends `PASS`, `FAIL` (the product was wrong), `BLOCKED` (a provider limit or a

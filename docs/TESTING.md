@@ -55,6 +55,7 @@ Sockets stay disabled, so a successful run also shows that nothing is fetched.
 | A connection timeout is retried (bounded), a read timeout is not; the connect timeout is configurable | `tests/contract/test_chat_adapters.py`, `tests/unit/test_resilience.py` |
 | End-to-end rates count every question, errors included | `tests/unit/test_llm_run.py` |
 | Latency excludes pacing; provider calls, retries and 429s are counted | `tests/e2e/test_llm_e2e_script.py` |
+| The live check's token total covers the stream and the follow-up request | `tests/e2e/test_llm_e2e_script.py` |
 | End-to-end ingestion | `tests/e2e/test_indexed_ingest_cli.py::test_configured_ingest_publishes_current_version` |
 | D-03 decision recorded | [ADR 0012](adr/0012-embedding-default-evaluation.md) |
 

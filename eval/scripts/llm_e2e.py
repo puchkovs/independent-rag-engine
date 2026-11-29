@@ -93,6 +93,7 @@ class Run:
     prompt_estimate: int
     blocked_streak: int = 0
     tokens_spent: int = 0
+    tokens_questions: int = 0
     requests: int = 0
     answers: list[PipelineAnswer] = field(default_factory=list)
     provider: dict[str, float] = field(
@@ -229,7 +230,9 @@ class Recording:
         run = self._run
         answer: PipelineAnswer = await self._pipeline.ask(query)
         usage = answer.diagnostics.usage
-        run.tokens_spent += 0 if usage is None else usage.prompt_tokens + usage.completion_tokens
+        spent = 0 if usage is None else usage.prompt_tokens + usage.completion_tokens
+        run.tokens_spent += spent
+        run.tokens_questions += spent
         if usage is not None and usage.prompt_tokens:
             run.prompt_estimate = max(run.prompt_estimate, usage.prompt_tokens)
         blocked = answer.error is not None and answer.error.code is ErrorCode.E_RATE_LIMITED
@@ -334,7 +337,9 @@ async def paced_final(
         if type(event).__name__ == "FinalEvent":
             final = event.answer
     usage = None if final is None else final.diagnostics.usage
-    reservation.settle(0 if usage is None else usage.prompt_tokens + usage.completion_tokens)
+    spent = 0 if usage is None else usage.prompt_tokens + usage.completion_tokens
+    reservation.settle(spent)
+    run.tokens_spent += spent
     return kinds, final
 
 
@@ -382,7 +387,9 @@ async def stream_and_cancel(run: Run, services: Any, text: str) -> None:
     run.requests += 1
     answer = await asyncio.wait_for(services.pipeline.ask(query_of(services, text)), timeout=300)
     usage = answer.diagnostics.usage
-    again_wait.settle(0 if usage is None else usage.prompt_tokens + usage.completion_tokens)
+    spent = 0 if usage is None else usage.prompt_tokens + usage.completion_tokens
+    again_wait.settle(spent)
+    run.tokens_spent += spent
     blocked = answer.error is not None and answer.error.code.value in BLOCKING
     healthy = answer.status is not AskStatus.ERROR
     report.add(
@@ -639,6 +646,7 @@ def main(argv: list[str] | None = None, *, container: DefaultContainer | None = 
         report.numbers["pacing_waited_s"] = round(pacer.waited_s, 2)
         report.numbers["provider_requests_started"] = run.requests
         report.numbers["tokens_spent"] = run.tokens_spent
+        report.numbers["tokens_questions"] = run.tokens_questions
         report.numbers["provider"] = {k: round(v, 2) for k, v in run.provider.items()}
         report.finish()
         run.sample("end")

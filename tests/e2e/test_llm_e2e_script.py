@@ -394,3 +394,16 @@ def test_the_connection_timeout_is_an_option_of_the_run(
     fake, ctx, _ = run_script(tmp_path, monkeypatch)
     _, code = go(tmp_path, fake, ctx, "--connect-timeout-s", "20")
     assert code == 0
+
+
+def test_the_token_total_includes_the_stream_and_the_follow_up_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    report, code = go(tmp_path, fake, ctx)
+    asked = sum(q["prompt_tokens"] + q["completion_tokens"] for q in report["questions"])
+    quality = report["numbers"]["quality_exploratory"]
+    assert code == 0 and asked == quality["prompt_tokens"] + quality["completion_tokens"]
+    # the streamed answer and the request after the cancellation spent tokens too
+    assert report["numbers"]["tokens_spent"] > asked
+    assert report["numbers"]["tokens_questions"] == asked
