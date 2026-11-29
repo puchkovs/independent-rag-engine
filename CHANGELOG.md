@@ -5,6 +5,19 @@ project until a release is cut.
 
 ## [Unreleased]
 
+### Lifecycle fixes found by the first real LLM run (Groq, GPT-OSS)
+- Fix: a released in-process model (ONNX embedder, cross-encoder) is **reloaded** on next use, from the
+  pinned files after a fingerprint check, instead of failing every later query with `E_RESOURCE_GATE`.
+  Models are released only when the language model runs on this machine (`llm.runs_on_this_machine`).
+- Fix: `RuntimeError: Event loop is closed` at shutdown (and in any caller that runs several event
+  loops over one container): the OpenAI-compatible and Ollama adapters keep no connection beyond a
+  request. Provider streams are closed explicitly by the generator and the pipeline.
+- Fix: a reasoning model that spends `max_new_tokens` on hidden thought no longer fails twice with
+  `E_DEGENERATE_ANSWER`: the retry doubles the allowance (warning `answer_budget_raised`); `content: null`
+  with `finish_reason: length` is an empty length-cut reply, not an invalid response.
+- `eval/scripts/llm_e2e.py`: one event loop, a report that is written even when a stage or the shutdown
+  fails, per-question diagnostics, `--max-new-tokens` (default 1024).
+
 ### Final audit and release hardening
 - Fix: a long-running server no longer leaks two file descriptors for every worker thread that ever
   read (the store now closes the read connections of finished threads). Found by the hard soak.

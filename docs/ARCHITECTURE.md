@@ -436,7 +436,27 @@ without a citation, or citing evidence that is not among its sources cannot be b
   model and collecting returned 383 of 1160 MiB of the process' resident set, and
   `malloc_trim` after it returned 760 MiB; the hand-over therefore also calls `trim_heap()`. The
   cross-encoder was not measured (loading it needs about 2.5 GiB). A long-running service keeps its
-  models and does not release them.
+  models and does not release them. Releasing is **reversible**: the next use loads the model again
+  from the pinned files on the inference worker thread, after checking their fingerprint against the
+  revision recorded at construction (a changed file is `E_EMBED_MODEL_MISMATCH`, not a silent
+  swap). Before 2026-11-29 a release was terminal, so a process that asked a second question after
+  the first (any script, any embedding of a long session) got `E_RESOURCE_GATE` from retrieval. The
+  models are also released only when the language model runs on this machine (a loopback or private
+  address, or the default Ollama one): with a hosted provider nothing competes for the memory.
+- **Event loops and HTTP clients.** Callers use several event loops over one container (the CLI
+  runs `asyncio.run` per step and closes providers afterwards; a server closes them from a helper
+  thread). A pooled keep-alive connection belongs to the loop that opened it, so the HTTP adapters
+  (OpenAI-compatible and Ollama chat, Ollama embeddings) keep **no connection beyond a request**
+  (`Limits(max_keepalive_connections=0)`); closing the client from another loop is then safe. A
+  provider stream is closed deterministically (`generation/streams.py: closing`) by the generator
+  and the pipeline instead of by the garbage collector, which would finalise it in a loop that is
+  already gone. Cost: one TCP (and TLS) handshake per request, small next to a model call.
+- **Reasoning models.** Their hidden thought is counted against `max_new_tokens`. A reply cut by
+  the allowance before any visible text is a degenerate answer; the generator's retry then
+  doubles the allowance (within the model's own cap and the window), and the answer carries the
+  `answer_budget_raised` warning. A reply with `content: null` and `finish_reason: length` is that
+  case, not an invalid response. Non-streaming usage is the provider's (it includes the thought);
+  streaming usage is estimated locally from the visible text and is marked `usage_estimated`.
 - **Observability (NFR-07).** `pipeline.context` logs how many chunks were included, cut, dropped
   and merged; the same counts are in `diagnostics.context`. Every pipeline event carries the
   `request_id`; document text, questions and answers are never logged.

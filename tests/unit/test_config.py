@@ -312,3 +312,27 @@ def test_an_enabled_reranker_with_a_pinned_digest_is_accepted() -> None:
         rerank={"enabled": True, "model": "m", "model_dir": "/models/m", "revision": "a" * 64}
     )
     assert settings.rerank.enabled and settings.rerank.revision == "a" * 64
+
+
+@pytest.mark.parametrize(
+    ("provider", "base_url", "local"),
+    [
+        ("ollama", None, True),
+        ("ollama", "http://127.0.0.1:11434", True),
+        ("ollama", "http://localhost:11434", True),
+        ("openai_compat", "http://192.168.1.20:8080/v1", True),
+        ("openai_compat", "http://[::1]:8000/v1", True),
+        ("openai_compat", "https://api.groq.com/openai/v1", False),
+        ("openai_compat", "https://8.8.8.8/v1", False),
+        ("ollama", "https://ollama.example.com", False),
+    ],
+)
+def test_the_model_shares_this_machine_only_for_a_local_address(
+    provider: str, base_url: str | None, local: bool
+) -> None:
+    from rag_engine.config import LlmSettings
+
+    settings = LlmSettings(
+        enabled=True, provider=provider, model="m", context_window=4096, base_url=base_url
+    )
+    assert settings.runs_on_this_machine is local

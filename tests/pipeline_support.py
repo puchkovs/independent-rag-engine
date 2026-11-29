@@ -16,6 +16,7 @@ from rag_engine.ports import (
     GenerationResult,
     ModelLimits,
 )
+from rag_engine.retrieval.service import RetrievalService
 from rag_engine.retrieval.sufficiency import SufficiencyGate, Thresholds
 from rag_engine.system import SystemClock
 from rag_engine.testing import Fail, Reply, ScriptedLLM
@@ -69,8 +70,10 @@ def rig(
     pipeline_limits: PipelineLimits | None = None,
     policy: ContextPolicy | None = None,
     release: Callable[[], None] | None = None,
+    service: RetrievalService | None = None,
 ) -> Rig:
-    service, embedder, _ = build()
+    built, embedder, _ = build()
+    service = service or built
     lookups = Lookups()
     model = llm or ScriptedLLM(list(steps), limits=limits or ModelLimits(8192, 1024))
     counter = HeuristicTokenCounter()

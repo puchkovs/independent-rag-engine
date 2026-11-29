@@ -44,6 +44,9 @@ Sockets stay disabled, so a successful run also shows that nothing is fetched.
 | `doctor --integrity` clean after 1000 random operations | the e2e test applies 1000 lexical, rebuild, GC and search operations drawn from a seeded `random.Random(4)` and checks the database after them; `tests/integrity/test_ingestion_model.py` is the model-based Hypothesis test that checks the invariants after every step. The 1000-operation sequence is seeded pseudo-random, not Hypothesis |
 | Model switching, GC, FTS consistency | the e2e test (`index switch-model`, interrupted switch, retention GC, `index rebuild --lexical`), `tests/contract/test_sqlite_lexical_index.py`, `tests/integration/test_migrations.py::test_v3_fts_uses_stable_chunk_rowids` |
 | Embedding service (batches, cache, retry, limits, norms) and providers | `tests/unit/test_embedding_service.py`, `tests/contract/test_embedding_provider_contract.py`, `tests/contract/test_ollama_embedder.py`, `tests/contract/test_onnx_embedder.py`, real weights in `tests/external/` |
+| A released ONNX model works again on the next query (three asks in one process) | `tests/contract/test_onnx_release.py` (fake `fastembed`; reload, fingerprint re-check, worker thread, cross-encoder, pipeline) |
+| No `Event loop is closed` with several loops, a client closed in another loop, a cancelled or abandoned stream | `tests/integration/test_http_event_loops.py` (a real local HTTP/1.1 server with keep-alive; OpenAI-compatible, streaming, Ollama chat and Ollama embeddings) |
+| A reasoning model cut off before any text is retried with a larger allowance | `tests/unit/test_generator.py`, `tests/contract/test_chat_adapters.py` |
 | End-to-end ingestion | `tests/e2e/test_indexed_ingest_cli.py::test_configured_ingest_publishes_current_version` |
 | D-03 decision recorded | [ADR 0012](adr/0012-embedding-default-evaluation.md) |
 

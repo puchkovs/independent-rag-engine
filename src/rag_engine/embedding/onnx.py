@@ -6,6 +6,7 @@ import asyncio
 import gc
 import hashlib
 import importlib
+import threading
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -70,6 +71,57 @@ def exact_token_counter(model_dir: Path) -> Callable[[str], int]:
     return count
 
 
+def _load_backend(model: EmbeddingModel, model_dir: Path, threads: int) -> _Backend:
+    """Build the FastEmbed model from the pinned local directory (nothing is downloaded)."""
+    try:
+        fastembed = importlib.import_module("fastembed")
+    except ImportError as exc:
+        raise RagError(
+            ErrorCode.E_CONFIG_INVALID, "the onnx extra is required for this provider"
+        ) from exc
+    try:
+        if model.name == "intfloat/multilingual-e5-small":
+            if (
+                model.dimension != 384
+                or model.max_input_tokens > 512
+                or model.query_prefix != "query: "
+                or model.document_prefix != "passage: "
+            ):
+                raise RagError(
+                    ErrorCode.E_CONFIG_INVALID,
+                    "E5-small requires 384 dimensions, 512 tokens, and E5 prefixes",
+                )
+            supported = fastembed.TextEmbedding.list_supported_models()
+            if not any(item["model"] == model.name for item in supported):
+                metadata = importlib.import_module("fastembed.common.model_description")
+                fastembed.TextEmbedding.add_custom_model(
+                    model=model.name,
+                    pooling=metadata.PoolingType.MEAN,
+                    normalization=True,
+                    sources=metadata.ModelSource(hf=model.name),
+                    dim=384,
+                    model_file="onnx/model.onnx",
+                    license="mit",
+                )
+        return cast(
+            _Backend,
+            fastembed.TextEmbedding(
+                model_name=model.name,
+                specific_model_path=str(model_dir.resolve()),
+                local_files_only=True,
+                threads=threads,
+                providers=["CPUExecutionProvider"],
+            ),
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RagError(
+            ErrorCode.E_PROVIDER_UNAVAILABLE,
+            "the local ONNX model could not be loaded",
+            retryable=False,
+            context={"error_type": type(exc).__name__},
+        ) from exc
+
+
 class OnnxEmbedder:
     """Load only explicitly provisioned local files; never download a model on use."""
 
@@ -87,55 +139,13 @@ class OnnxEmbedder:
         if model_directory_digest(model_dir) != model.revision:
             raise RagError(ErrorCode.E_EMBED_MODEL_MISMATCH, "ONNX model files changed")
         self._model = model
+        self._model_dir = model_dir
+        self._threads = threads
+        self._reloadable = backend is None  # an injected backend cannot be rebuilt
+        self._load_lock = threading.Lock()
         if backend is None:
             token_counter = token_counter or exact_token_counter(model_dir)
-            try:
-                fastembed = importlib.import_module("fastembed")
-            except ImportError as exc:
-                raise RagError(
-                    ErrorCode.E_CONFIG_INVALID, "the onnx extra is required for this provider"
-                ) from exc
-            try:
-                if model.name == "intfloat/multilingual-e5-small":
-                    if (
-                        model.dimension != 384
-                        or model.max_input_tokens > 512
-                        or model.query_prefix != "query: "
-                        or model.document_prefix != "passage: "
-                    ):
-                        raise RagError(
-                            ErrorCode.E_CONFIG_INVALID,
-                            "E5-small requires 384 dimensions, 512 tokens, and E5 prefixes",
-                        )
-                    supported = fastembed.TextEmbedding.list_supported_models()
-                    if not any(item["model"] == model.name for item in supported):
-                        metadata = importlib.import_module("fastembed.common.model_description")
-                        fastembed.TextEmbedding.add_custom_model(
-                            model=model.name,
-                            pooling=metadata.PoolingType.MEAN,
-                            normalization=True,
-                            sources=metadata.ModelSource(hf=model.name),
-                            dim=384,
-                            model_file="onnx/model.onnx",
-                            license="mit",
-                        )
-                backend = cast(
-                    _Backend,
-                    fastembed.TextEmbedding(
-                        model_name=model.name,
-                        specific_model_path=str(model_dir.resolve()),
-                        local_files_only=True,
-                        threads=threads,
-                        providers=["CPUExecutionProvider"],
-                    ),
-                )
-            except (OSError, ValueError, RuntimeError) as exc:
-                raise RagError(
-                    ErrorCode.E_PROVIDER_UNAVAILABLE,
-                    "the local ONNX model could not be loaded",
-                    retryable=False,
-                    context={"error_type": type(exc).__name__},
-                ) from exc
+            backend = _load_backend(model, model_dir, threads)
         self._backend: _Backend | None = backend
         self._token_counter = token_counter
         if model_directory_digest(model_dir) != model.revision:
@@ -158,8 +168,6 @@ class OnnxEmbedder:
     async def embed_documents(self, texts: Sequence[str]) -> Vectors:
         if not texts:
             return np.zeros((0, self.dimension), dtype=np.float32)
-        if self._backend is None:
-            raise RagError(ErrorCode.E_RESOURCE_GATE, "the ONNX model was released from memory")
         if self._active is not None and not self._active.done():
             raise RagError(ErrorCode.E_RESOURCE_GATE, "previous ONNX inference is still running")
         self._active = self._executor.submit(self._infer, list(texts))
@@ -189,9 +197,7 @@ class OnnxEmbedder:
                         "embedding input exceeds the model token limit",
                         context={"tokens": tokens, "limit": self._model.max_input_tokens},
                     )
-        backend = self._backend
-        if backend is None:
-            raise RagError(ErrorCode.E_RESOURCE_GATE, "the ONNX model was released from memory")
+        backend = self._ensure_backend()
         rows = list(backend.embed(texts, batch_size=len(texts), parallel=None))
         return np.asarray(rows, dtype=np.float32)
 
@@ -201,11 +207,26 @@ class OnnxEmbedder:
     def close(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
 
-    def release(self) -> None:
-        """Drop the loaded model so its memory can be returned; any later use is refused.
+    def _ensure_backend(self) -> _Backend:
+        """The loaded model; after ``release`` it is built again, from files whose fingerprint is
+        checked again. Runs on the inference thread, so a reload never blocks the event loop."""
+        with self._load_lock:
+            if self._backend is None:
+                if not self._reloadable:
+                    raise RagError(
+                        ErrorCode.E_RESOURCE_GATE, "an injected ONNX backend was released"
+                    )
+                if model_directory_digest(self._model_dir) != self._model.revision:
+                    raise RagError(ErrorCode.E_EMBED_MODEL_MISMATCH, "ONNX model files changed")
+                self._backend = _load_backend(self._model, self._model_dir, self._threads)
+            return self._backend
 
-        For a short-lived process that is about to hand the machine to a local generator. A long
-        running service keeps its models loaded and never calls this.
+    def release(self) -> None:
+        """Drop the loaded model so its memory can be returned; the next use loads it again.
+
+        For a process that is about to hand the machine to a local generator between two
+        retrievals. A long-running service that keeps its models resident never calls this.
         """
-        self._backend = None
+        with self._load_lock:
+            self._backend = None
         gc.collect()
