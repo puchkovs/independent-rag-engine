@@ -162,6 +162,10 @@ class RunSummary:
     prompt_tokens: int
     completion_tokens: int
     notes: tuple[str, ...] = field(default=())
+    end_to_end: Mapping[str, float | int | None] = field(default_factory=dict)
+    """Rates over **every** question, errors included (the metrics above are conditional on a reply
+    that exists): coverage, error rate, and the shares of answerable questions answered, of
+    unanswerable ones refused, and of answerable ones answered with all reference facts."""
 
 
 def summarize_records(records: Sequence[AnswerRecord], *, judge_id: str) -> RunSummary:
@@ -189,6 +193,28 @@ def summarize_records(records: Sequence[AnswerRecord], *, judge_id: str) -> RunS
     ]
     precision = [c.precision for c in citation if c.precision is not None]
     seconds = [r.seconds for r in records]
+    total = len(records)
+    errors = sum(r.status is AskStatus.ERROR for r in records)
+    answerable = [r for r in records if r.answerable]
+    unanswerable = [r for r in records if not r.answerable]
+    answered_ok = [r for r in answerable if r.status is AskStatus.ANSWERED]
+    refused_ok = [r for r in unanswerable if r.status is AskStatus.INSUFFICIENT_EVIDENCE]
+    full = [r for r in answered_ok if (r.fact_coverage or 0.0) >= 1.0]
+
+    def share(part: int, whole: int) -> float | None:
+        return part / whole if whole else None
+
+    end_to_end: dict[str, float | int | None] = {
+        "questions": total,
+        "settled": len(settled),
+        "errors": errors,
+        "coverage": share(len(settled), total),
+        "error_rate": share(errors, total),
+        "success_rate": share(len(answered_ok) + len(refused_ok), total),
+        "answerable_answered_rate": share(len(answered_ok), len(answerable)),
+        "unanswerable_refused_rate": share(len(refused_ok), len(unanswerable)),
+        "fully_correct_rate": share(len(full), len(answerable)),
+    }
     return RunSummary(
         questions=len(records),
         by_status={s.value: sum(r.status is s for r in records) for s in AskStatus},
@@ -217,6 +243,14 @@ def summarize_records(records: Sequence[AnswerRecord], *, judge_id: str) -> RunS
             f"claims judged by {judge_id}",
             "labels are unreviewed unless the dataset says otherwise",
             f"{len(records) - len(settled)} error or unverified replies are not in the matrix",
+            "the quality metrics are conditional on a reply that exists; every question is in "
+            "the end_to_end rates",
             "faithfulness, hallucination and citation precision depend on the judge",
+            *(
+                ("the judge is lexical: not a semantic or human evaluation",)
+                if judge_id.startswith("lexical")
+                else ()
+            ),
         ),
+        end_to_end=end_to_end,
     )

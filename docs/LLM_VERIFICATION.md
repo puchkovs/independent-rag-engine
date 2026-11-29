@@ -84,8 +84,51 @@ the provider had been called. What was done about each, and what is still unknow
 | `E_DEGENERATE_ANSWER` | not determinable without the replies (the report did not exist); known contributors: hidden reasoning spending the allowance (handled), terse answers under `min_answer_chars` | each failure now records, per attempt, the finish reason, reply length and output tokens, and, for an unverified reply, its excerpt | which of the causes dominates on GPT-OSS |
 | `E_CITATION_INVALID` | not determinable; the validator accepts only `[E<n>]` | the report classifies the form a rejected reply used (`[E1, E2]`, full-width brackets, `(E1)`, bare `E1`); validation is **unchanged** | whether GPT-OSS cites in another form |
 
-Next run (paced; put the owner's own limits in `--tokens-per-minute` / `--requests-per-minute`; the values
-below stay under the free plan's 8K tokens and 30 requests a minute):
+Third real run (commit 5200664, paced at 7000 tokens and 25 requests a minute, 3 s apart; report
+`eval_runs/llm_e2e_groq.json`, state `completed`): ingestion 18 of 18; 9 cases passed and 2 failed; 11 of 14
+questions as expected (6 of 8 answerable answered with valid citations, 5 of 6 unanswerable refused);
+streaming, cancellation and the three provider-failure cases passed; no 429, no resource refusal, nothing
+blocked or interrupted; the watchdog did not trip (peak RSS 1177 MiB, lowest available memory 2468 MiB, RSS 421
+MiB after cleanup). Pacing waited 217 s in total for 17 pipeline requests and 15191 tokens.
+
+| Question | Outcome | What the report shows | Reading |
+|---|---|---|---|
+| `en-k2` ("HTTP status for exceeding the rate limit?", reference `HTTP status 429.`) | `E_DEGENERATE_ANSWER` | both attempts `finish=stop`, `chars=21`, 70-89 output tokens | 21 characters is the length of `HTTP status 429. [E1]`; without the marker that is 16 characters, under the floor of 20. Consistent with a correct terse reply; the text itself was not saved (see below) |
+| `en-p1` ("how long do we keep nightly copies?", reference `14 days.`) | `E_DEGENERATE_ANSWER`, then `E_PROVIDER_TIMEOUT` | first attempt `chars=11`; second attempt timed out after 5.0 s | an 11-character reply is at most a few words; same reading as above; the second call never connected |
+| `en-n3` (unanswerable) | `E_PROVIDER_TIMEOUT` | 5.0 s, no attempt completed, 0 tokens | the same timeout; the question itself was never judged |
+
+`en-k1` and `en-k4` also needed a second attempt before passing (1634 and 1632 prompt tokens: two calls); their
+notes were lost by a defect (a retried success dropped them), now fixed, so *why* they were retried is not
+recorded. That is a diagnostic gap, not a finding.
+
+**Confirmed.** (1) The pinned system prompt says "keep the answer short and direct" while `min_answer_chars` is
+20 characters of text without markers: a correct terse reply is degenerate by the rule as specified. Two of
+the three failures, and probably the retries of two more questions, come from this conflict. The floor was
+**not** lowered (it is a requirement, NFR-08) and the pinned prompt was not changed; the retry now asks for a
+complete sentence, which costs a request per terse answer but never accepts a short one. The choice between
+this, lowering the floor and a second prompt version belongs to the owner (see the report to the owner).
+(2) The two timeouts of 5.0 s are the connection timeout, which was fixed at 5 s: it is the only 5-second
+timeout in the client (the request timeout was 120 s). The adapters keep no connection alive (needed so no
+connection outlives its event loop), so every request makes a new TCP and TLS handshake, which makes a
+slow handshake on a loaded machine visible. A connection timeout sends nothing, so it is now retried
+(bounded by `max_retries`) and `[llm] connect_timeout_s` (default 10 s; the live check uses 15) sets it; a
+read timeout is still never repeated. Why the handshake took over 5 s was not measured. (3) The latency
+percentiles (p95 55.8 s) included the pacing waits and were wrong; a question's latency (about 0.4-5.5 s) no
+longer contains them.
+
+**Not confirmed.** `E_CITATION_INVALID` did not occur in this run, so the cause of the earlier ones remains
+unknown (their texts were not saved); the validator accepts only `[E<n>]` and is unchanged. Whether the
+lexical judge's 1.0 values mean anything beyond the six answered questions: they are conditional on a reply
+that exists (6 answered, 5 refused, 3 errors); the report now also gives the rates over all 14 questions
+(`end_to_end`: coverage 11/14, error rate 3/14, success 11/14, fully-correct answerable 6/8 at best), and the
+judge is lexical, not a semantic or human evaluation.
+
+What the report could not show, and now does: the text of a rejected reply (opt-in
+`[answer] keep_rejected_text`, which the live check switches on), why a reply was degenerate
+(`reason=short|sentinel_mix|repetition`, `plain=<characters>`), the phase of a timeout, and every call, retry,
+429 and wait counted where they happen (`numbers.provider`).
+
+Fourth run (same limits; the report path is new so nothing is overwritten):
 
 ```bash
 export GROQ_API_KEY=...        # supplied by the owner; read from the environment only
@@ -93,8 +136,8 @@ uv run python eval/scripts/llm_e2e.py --approved \
     --embed-dir data/models/multilingual-e5-small/<revision> \
     --base-url https://api.groq.com/openai/v1 --model openai/gpt-oss-20b --api-key-env GROQ_API_KEY \
     --max-new-tokens 1024 --tokens-per-minute 6000 --requests-per-minute 20 --min-interval-s 3 \
-    --max-retries 2 --max-retry-wait-s 90 --stop-after-blocked 3 \
-    --output eval_runs/llm_e2e_groq_round3.json
+    --max-retries 2 --max-retry-wait-s 90 --connect-timeout-s 15 --stop-after-blocked 3 \
+    --output eval_runs/llm_e2e_groq_round4.json
 ```
 
 The report is rewritten after every case and question and holds RSS, free memory, swap, descriptors and threads

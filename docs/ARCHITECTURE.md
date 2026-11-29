@@ -340,7 +340,14 @@ with exactly the sentinel `<<INSUFFICIENT>>`, which is language-neutral and neve
 - **Degenerate replies.** Fewer than `min_answer_chars` characters (20 by default, as specified;
   citation markers excluded; `[answer] min_answer_chars`), fewer than two letters or digits, a lone
   marker, a loop of repeated words, or the sentinel mixed with prose is degenerate. It gets one retry at
-  temperature 0.3, then `E_DEGENERATE_ANSWER`.
+  temperature 0.3, then `E_DEGENERATE_ANSWER`. After a reply that was **too short** the retry's prompt
+  ends with one sentence asking for a complete sentence (the pinned system prompt and the first request are
+  unchanged); the floor is not lowered. This matters because the pinned prompt asks to "keep the answer
+  short and direct" while the floor is 20 characters: a correct terse reply such as `14 days [E1]` (7
+  characters of text) is degenerate by the rule as specified. Each attempt leaves a note
+  (`attemptN:finish=…,chars=…,out=…,problem=…,reason=short|sentinel_mix|repetition,plain=…`); with
+  `[answer] keep_rejected_text = true` a 120-character excerpt of each rejected reply is added (off by
+  default: the notes reach logs and the API's warnings).
 - **Citations.** Level 1: every `[E<n>]` must name evidence of this context and an answer must
   cite something; otherwise one retry, then `E_CITATION_INVALID`. A source that was not provided
   can therefore never reach the caller. Level 2: each cited sentence must share at least half of
@@ -471,6 +478,12 @@ without a citation, or citing evidence that is not among its sources cannot be b
   cross-encoder's sessions and trims the heap (`close()` now releases); before, a scope that ended left
   its session resident, so a script that opened several scopes (the live check opens one for the
   questions and three more for the error cases) held up to four copies of the model.
+- **Timeouts.** A timeout names its phase (`phase` in the error context). Only `connect` (the
+  connection was never made, so nothing was sent or billed) is retried, within `max_retries`; a read timeout
+  is not repeated. The connection timeout is `[llm] connect_timeout_s` (default 10 s, never above
+  `request_timeout_s`); it was a fixed 5 s, and because the adapters keep no connection alive a fresh
+  handshake is made for every request. `ResilientLLM.stats` counts every provider call, retry, 429,
+  connect timeout and second waited, where they happen.
 - **Reasoning models.** Their hidden thought is counted against `max_new_tokens`. A reply cut by
   the allowance before any visible text is a degenerate answer; the generator's retry then
   doubles the allowance (within the model's own cap and the window), and the answer carries the

@@ -414,3 +414,57 @@ def test_a_provider_failure_on_the_retry_keeps_what_the_first_attempt_cost() -> 
     assert info.value.context["llm_attempts"] == 2
     spent = info.value.context["prompt_tokens"]
     assert isinstance(spent, int) and spent > 0
+
+
+# -------------------------------------------- terse answers, retry hint, diagnostics (round 3)
+
+TERSE = "14 days [E1]"  # a correct answer of 7 letters, which is under the 20-character floor
+
+
+def test_a_retried_answer_keeps_the_note_of_every_attempt() -> None:
+    gen, _ = generator(Reply(TERSE), Reply(GOOD))
+    result = answer(gen)
+    assert result.attempts == 2
+    assert result.warnings[0].startswith("attempt1:finish=stop,chars=12,out=")
+    assert "problem=E_DEGENERATE_ANSWER" in result.warnings[0]
+    assert result.warnings[1].startswith("attempt2:") and "problem" not in result.warnings[1]
+
+
+def test_a_single_good_attempt_adds_no_note() -> None:
+    gen, _ = generator(Reply(GOOD))
+    assert not any(w.startswith("attempt") for w in answer(gen).warnings)
+
+
+def test_a_too_short_reply_names_its_reason_and_the_retry_asks_for_a_full_sentence() -> None:
+    gen, llm = generator(Reply(TERSE), Reply(GOOD))
+    result = answer(gen)
+    assert "reason=short" in result.warnings[0] and "plain=7" in result.warnings[0]
+    first, second = llm.calls
+    assert "complete sentence" not in first.prompt  # the first request is the pinned prompt
+    assert "complete sentence" in second.prompt and second.prompt.startswith(first.prompt)
+
+
+def test_the_hint_is_only_for_a_reply_that_was_too_short() -> None:
+    gen, llm = generator(Reply("Backups run nightly [E9]."), Reply(GOOD))
+    answer(gen)
+    assert "complete sentence" not in llm.calls[1].prompt
+
+
+def test_the_floor_is_not_lowered_a_terse_reply_twice_is_still_degenerate() -> None:
+    gen, _ = generator(Reply(TERSE), Reply(TERSE))
+    with pytest.raises(RagError) as info:
+        answer(gen)
+    assert info.value.code is ErrorCode.E_DEGENERATE_ANSWER
+    notes = info.value.context["attempt_notes"]
+    assert isinstance(notes, tuple) and all("reason=short" in n for n in notes)
+
+
+def test_a_rejected_reply_is_kept_in_the_notes_only_when_asked() -> None:
+    gen, _ = generator(Reply(TERSE), Reply(GOOD))
+    assert not any("text=" in w for w in answer(gen).warnings)
+    keep, _ = generator(Reply(TERSE), Reply(GOOD), policy=GenerationPolicy(keep_rejected_text=True))
+    assert "text='14 days [E1]'" in answer(keep).warnings[0]
+    long = "x" * 400
+    keep, _ = generator(Reply(long), Reply(GOOD), policy=GenerationPolicy(keep_rejected_text=True))
+    note = answer(keep).warnings[0]
+    assert "text='" in note and len(note) < 400  # bounded

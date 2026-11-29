@@ -16,6 +16,7 @@ from typing import Protocol
 from rag_engine.context.builder import ContextBuilder, ContextPolicy
 from rag_engine.domain import ChunkPolicy, EmbeddingModel, IdFactory, RetrievalMode
 from rag_engine.embedding.service import EmbeddingService
+from rag_engine.generation.resilience import LlmStats
 from rag_engine.ingestion.identity import SourceRegistry
 from rag_engine.ingestion.jobs import JobQueue, Worker
 from rag_engine.ingestion.maintenance import IndexMaintenance
@@ -91,6 +92,8 @@ class AskServices:
     ids: IdFactory
     defaults: SearchDefaults
     search: SearchServices
+    stats: LlmStats | None = None
+    """What the calls to the model cost (calls, retries, waits), counted as they were made."""
 
 
 class Container(Protocol):

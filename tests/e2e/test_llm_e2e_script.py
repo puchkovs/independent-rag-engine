@@ -52,6 +52,7 @@ class Fake:
         self.limited = 0  # of those, answered with 429
         self.limit_first = 0  # the first N chat calls get a 429
         self.always_limited = False
+        self.terse_first = 0  # the first N chat calls answer with a correct but too short reply
         self.on_chat: Any = None  # called with the number of the chat call, before it is answered
 
 
@@ -95,6 +96,8 @@ def install(monkeypatch: pytest.MonkeyPatch, unanswerable: list[str]) -> Fake:
                 429, json={"error": {"message": "rate limit"}}, headers={"retry-after": "0.05"}
             )
         text = completion(body)
+        if fake.chat <= fake.terse_first and not body.get("stream"):
+            text = "14 days [E1]"
         if body.get("stream"):
             chunks = [
                 {"choices": [{"delta": {"content": text[i : i + 8]}, "finish_reason": None}]}
@@ -265,6 +268,9 @@ def test_a_rate_limit_is_waited_out_and_the_run_still_passes(
     fake.limit_first = 2  # the provider says "wait 0.05 s" twice, then answers
     report, code = go(tmp_path, fake, ctx)
     assert fake.limited == 2 and code == 0 and report["all_passed"]
+    provider = report["numbers"]["provider"]  # every call and retry is counted where it was made
+    assert provider["rate_limited"] == 2 and provider["retries"] == 2
+    assert provider["calls"] >= report["numbers"]["provider_requests_started"] + 2
     assert all(x["outcome"] == "PASS" for x in report["questions"])
 
 
@@ -347,3 +353,44 @@ def test_the_exit_by_signal_is_recorded_as_interrupted(
     report, code = go(tmp_path, fake, ctx)
     assert code == 130 and report["state"] == "interrupted"
     assert any(c["outcome"] == "INTERRUPTED" for c in report["cases"])
+
+
+def test_the_latency_of_a_question_does_not_include_the_pacing_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    report, code = go(tmp_path, fake, ctx, "--min-interval-s", "0.3")
+    quality = report["numbers"]["quality_exploratory"]
+    assert code == 0 and report["numbers"]["pacing_waited_s"] > 3.0
+    assert quality["latency_max_s"] < 0.25  # a question takes tens of ms; the waits are not in it
+
+
+def test_a_rejected_terse_reply_is_kept_in_the_report_and_the_retry_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    fake.terse_first = 1
+    report, code = go(tmp_path, fake, ctx)
+    first = report["questions"][0]
+    assert code == 0 and first["outcome"] == "PASS" and first["attempts"] == 2
+    note = next(w for w in first["warnings"] if w.startswith("attempt1"))
+    assert "reason=short" in note and "text='14 days [E1]'" in note
+    summary = report["numbers"]["quality_exploratory"]["end_to_end"]
+    assert (
+        summary["questions"] == 14 and summary["error_rate"] == 0.0 and summary["coverage"] == 1.0
+    )
+
+
+def test_the_connection_timeout_is_an_option_of_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = load_script()
+    assert (
+        script.llm_section("http://x", "m", "K", 8192, 120.0, 2, 256, 30.0, 15.0).count(
+            "connect_timeout_s = 15.0"
+        )
+        == 1
+    )
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    _, code = go(tmp_path, fake, ctx, "--connect-timeout-s", "20")
+    assert code == 0

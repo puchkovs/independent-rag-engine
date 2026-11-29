@@ -225,6 +225,7 @@ def build_chat(
             counter=counter,
             api_key=key,
             timeout_s=settings.request_timeout_s,
+            connect_timeout_s=settings.connect_timeout_s,
         )
     else:
         raise RagError(ErrorCode.E_CONFIG_INVALID, "unsupported llm provider")
@@ -531,6 +532,7 @@ class DefaultContainer:
                         max_new_tokens=settings.llm.max_new_tokens,
                         strict_overlap=answer.strict_overlap,
                         min_answer_chars=answer.min_answer_chars,
+                        keep_rejected_text=answer.keep_rejected_text,
                         unverified_on_invalid=True,
                     ),
                 )
@@ -555,7 +557,9 @@ class DefaultContainer:
                         else None
                     ),
                 )
-                yield AskServices(pipeline, searcher.ids, searcher.defaults, searcher)
+                yield AskServices(
+                    pipeline, searcher.ids, searcher.defaults, searcher, chat.provider.stats
+                )
             finally:
                 run_sync(chat.aclose())
 

@@ -57,7 +57,22 @@ def deadline_scope(at: float) -> Iterator[None]:
 
 
 def _transient(error: RagError) -> bool:
+    if error.code is ErrorCode.E_PROVIDER_TIMEOUT:
+        # Only a connection that was never made is repeated: nothing was sent, so nothing is billed
+        # twice. A read timeout may have been served, and the deadline already spent the patience.
+        return error.retryable and error.context.get("phase") == "connect"
     return error.retryable and error.code in _RETRYABLE
+
+
+@dataclass(slots=True)
+class LlmStats:
+    """What the calls to the provider cost, counted where they are made (retries included)."""
+
+    provider_calls: int = 0
+    retries: int = 0
+    rate_limited: int = 0
+    connect_timeouts: int = 0
+    waited_s: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +120,7 @@ class ResilientLLM:
         self._sleep = sleep
         self._monotonic = monotonic
         self._rng = rng
+        self.stats = LlmStats()
         self._slots = asyncio.Semaphore(self._policy.concurrency)
         self._failures = 0
         self._opened_at: float | None = None
@@ -149,6 +165,7 @@ class ResilientLLM:
             self._admit()
             delay = self._policy.backoff_s
             for attempt in range(self._policy.max_retries + 1):
+                self.stats.provider_calls += 1
                 try:
                     async with asyncio.timeout(self._policy.timeout_s):
                         result = await self._inner.generate(request)
@@ -159,11 +176,13 @@ class ResilientLLM:
                     raise error from None
                 except RagError as error:
                     error.annotate(provider_calls=attempt + 1)
+                    self._observe(error)
                     wait = self._wait(error, delay) if _transient(error) else None
                     if wait is not None and attempt < self._policy.max_retries:
                         _log.warning(
                             "llm.retry", attempt=attempt + 1, code=error.code.value, wait_s=wait
                         )
+                        self._retrying(wait)
                         await self._sleep(wait)
                         delay *= self._policy.backoff_factor
                         continue
@@ -180,6 +199,7 @@ class ResilientLLM:
             attempt = 0
             while True:
                 started = False
+                self.stats.provider_calls += 1
                 iterator = self._inner.stream(request).__aiter__()
                 try:
                     while True:
@@ -197,6 +217,7 @@ class ResilientLLM:
                         yield delta
                 except RagError as error:
                     error.annotate(provider_calls=attempt + 1)
+                    self._observe(error)
                     wait = self._wait(error, delay) if _transient(error) else None
                     if started or wait is None or attempt >= self._policy.max_retries:
                         self._failed(error)
@@ -204,6 +225,7 @@ class ResilientLLM:
                     _log.warning(
                         "llm.retry", attempt=attempt + 1, code=error.code.value, wait_s=wait
                     )
+                    self._retrying(wait)
                     await self._sleep(wait)
                     delay *= self._policy.backoff_factor
                     attempt += 1
@@ -211,6 +233,16 @@ class ResilientLLM:
                     aclose = getattr(iterator, "aclose", None)
                     if aclose is not None:
                         await aclose()
+
+    def _observe(self, error: RagError) -> None:
+        if error.code is ErrorCode.E_RATE_LIMITED:
+            self.stats.rate_limited += 1
+        elif error.code is ErrorCode.E_PROVIDER_TIMEOUT and error.context.get("phase") == "connect":
+            self.stats.connect_timeouts += 1
+
+    def _retrying(self, wait: float) -> None:
+        self.stats.retries += 1
+        self.stats.waited_s += wait
 
     def _wait(self, error: RagError, backoff: float) -> float | None:
         """Seconds to wait before the next try, or ``None`` when waiting is not worth it.

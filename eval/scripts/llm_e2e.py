@@ -95,6 +95,26 @@ class Run:
     tokens_spent: int = 0
     requests: int = 0
     answers: list[PipelineAnswer] = field(default_factory=list)
+    provider: dict[str, float] = field(
+        default_factory=lambda: {
+            "calls": 0,
+            "retries": 0,
+            "rate_limited": 0,
+            "connect_timeouts": 0,
+            "waited_s": 0.0,
+        }
+    )
+
+    def absorb(self, services: Any) -> None:
+        """Add what the model calls of a finished scope cost (calls, retries, waits)."""
+        stats = services.stats
+        if stats is None:
+            return
+        self.provider["calls"] += stats.provider_calls
+        self.provider["retries"] += stats.retries
+        self.provider["rate_limited"] += stats.rate_limited
+        self.provider["connect_timeouts"] += stats.connect_timeouts
+        self.provider["waited_s"] += stats.waited_s
 
     @property
     def stopped(self) -> bool:
@@ -116,12 +136,16 @@ def llm_section(
     retries: int,
     max_new_tokens: int,
     max_wait: float = 30.0,
+    connect_timeout: float = 10.0,
 ) -> str:
     return (
         '[llm]\nenabled = true\nprovider = "openai_compat"\n'
         f'model = "{model}"\nbase_url = "{base_url}"\napi_key_env = "{key_env}"\n'
         f"context_window = {window}\nmax_new_tokens = {max_new_tokens}\n"
-        f"request_timeout_s = {timeout}\nmax_retries = {retries}\nmax_retry_wait_s = {max_wait}\n"
+        f"request_timeout_s = {timeout}\nconnect_timeout_s = {connect_timeout}\n"
+        f"max_retries = {retries}\nmax_retry_wait_s = {max_wait}\n"
+        # a rejected reply is kept (a short excerpt) so a failure can be read afterwards
+        "[answer]\nkeep_rejected_text = true\n"
     )
 
 
@@ -136,6 +160,7 @@ def llm_for(args: argparse.Namespace, *, base_url: str | None = None, model: str
         args.max_retries if retries is None else retries,
         args.max_new_tokens,
         args.max_retry_wait_s,
+        args.connect_timeout_s,
     )
 
 
@@ -193,7 +218,8 @@ def question_outcome(answer: PipelineAnswer, answerable: bool) -> tuple[Outcome,
 
 
 class Recording:
-    """Wraps a pipeline: paces each request, keeps what each answer reports, saves as it goes."""
+    """Wraps a pipeline and keeps what each answer reports. It paces nothing: the wait for a
+    rate limit happens before the clock of a question starts, so a latency never contains it."""
 
     def __init__(self, pipeline: Any, run: Run) -> None:
         self._pipeline = pipeline
@@ -201,19 +227,9 @@ class Recording:
 
     async def ask(self, query: RetrievalQuery) -> PipelineAnswer:
         run = self._run
-        reservation = await run.pacer.reserve(run.estimate())
-        run.requests += 1
-        try:
-            answer: PipelineAnswer = await self._pipeline.ask(query)
-        except BaseException:
-            reservation.settle(
-                run.estimate() // 2
-            )  # cancelled or broken: cost unknown, assume half
-            raise
+        answer: PipelineAnswer = await self._pipeline.ask(query)
         usage = answer.diagnostics.usage
-        spent = 0 if usage is None else usage.prompt_tokens + usage.completion_tokens
-        reservation.settle(spent if answer.diagnostics.llm_called else 0)
-        run.tokens_spent += spent
+        run.tokens_spent += 0 if usage is None else usage.prompt_tokens + usage.completion_tokens
         if usage is not None and usage.prompt_tokens:
             run.prompt_estimate = max(run.prompt_estimate, usage.prompt_tokens)
         blocked = answer.error is not None and answer.error.code is ErrorCode.E_RATE_LIMITED
@@ -241,13 +257,21 @@ async def ask_questions(
             continue
         run.report.begin(case)
         run.sample(f"before {case}")
-        record = (
-            await evaluate_answers(
-                recording, [question], judge, lambda q: query_of(services, q.question)
-            )
-        )[0]
+        reservation = await run.pacer.reserve(run.estimate())  # outside the question's own clock
+        run.requests += 1
+        try:
+            record = (
+                await evaluate_answers(
+                    recording, [question], judge, lambda q: query_of(services, q.question)
+                )
+            )[0]
+        except BaseException:
+            reservation.settle(run.estimate() // 2)  # cancelled or broken: the cost is unknown
+            raise
         records.append(record)
         answer = run.answers[-1]
+        usage = answer.diagnostics.usage
+        reservation.settle(0 if usage is None else usage.prompt_tokens + usage.completion_tokens)
         outcome, detail = question_outcome(answer, question.answerable)
         run.report.question(
             {**diagnostic(question.id, answer), "outcome": outcome.value, "detail": detail}
@@ -389,6 +413,7 @@ async def main_checks(
         records, not_asked = await ask_questions(run, services, answerable, unanswerable)
         conclude_questions(run, records, answerable, unanswerable, not_asked)
         await stream_and_cancel(run, services, answerable[0].question)
+        run.absorb(services)
 
 
 async def error_variant(
@@ -408,6 +433,7 @@ async def error_variant(
     try:
         with container.ask(config, db) as services:
             answer = await services.pipeline.ask(query_of(services, question))
+            run.absorb(services)
     finally:
         for key, value in previous.items():
             if value is None:
@@ -464,6 +490,12 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         help="cap per answer; a reasoning model spends it on hidden thought first",
     )
     parser.add_argument("--max-retries", type=int, default=2, help="retries per model call")
+    parser.add_argument(
+        "--connect-timeout-s",
+        type=float,
+        default=15.0,
+        help="wait for the connection to the provider; only a timeout of this kind is retried",
+    )
     parser.add_argument(
         "--max-retry-wait-s",
         type=float,
@@ -570,6 +602,7 @@ def main(argv: list[str] | None = None, *, container: DefaultContainer | None = 
                 "min_interval_s": args.min_interval_s,
                 "max_retries": args.max_retries,
                 "max_retry_wait_s": args.max_retry_wait_s,
+                "connect_timeout_s": args.connect_timeout_s,
             },
             "note": "a hosted provider does not show that a local Ollama server works",
         },
@@ -606,6 +639,7 @@ def main(argv: list[str] | None = None, *, container: DefaultContainer | None = 
         report.numbers["pacing_waited_s"] = round(pacer.waited_s, 2)
         report.numbers["provider_requests_started"] = run.requests
         report.numbers["tokens_spent"] = run.tokens_spent
+        report.numbers["provider"] = {k: round(v, 2) for k, v in run.provider.items()}
         report.finish()
         run.sample("end")
     print(report.text())

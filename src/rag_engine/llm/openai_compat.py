@@ -46,6 +46,7 @@ class OpenAICompatChat:
         counter: TokenCounter,
         api_key: str | None = None,
         timeout_s: float = 180.0,
+        connect_timeout_s: float = 10.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         if not model.strip() or timeout_s <= 0:
@@ -60,7 +61,7 @@ class OpenAICompatChat:
         self._client = client or httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers=headers,
-            timeout=httpx.Timeout(timeout_s, connect=min(timeout_s, 5.0)),
+            timeout=httpx.Timeout(timeout_s, connect=min(timeout_s, connect_timeout_s)),
             trust_env=False,
             limits=NO_KEEPALIVE,
         )

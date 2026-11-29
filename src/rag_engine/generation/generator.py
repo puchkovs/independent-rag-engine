@@ -65,6 +65,9 @@ class GenerationPolicy:
     """An answer shorter than this many characters (markers excluded) is degenerate: the
     required default of 20."""
     drift_ratio: float = 0.15
+    keep_rejected_text: bool = False
+    """Put a bounded excerpt of each rejected reply into its attempt note (for diagnosing a model;
+    off by default, since the note reaches the diagnostics and the logs)."""
 
     def __post_init__(self) -> None:
         require(
@@ -151,21 +154,34 @@ def is_refusal(text: str) -> bool:
     return text.strip(_WRAPPING) == REFUSAL_SENTINEL.strip(_WRAPPING)
 
 
-def is_degenerate(text: str, min_chars: int = 20) -> bool:
-    """Too short to be an answer, mixed with the refusal sentinel, or stuck in a loop.
+def plain_length(text: str) -> int:
+    """Characters of the text with the ``[E<n>]`` markers removed and spaces collapsed."""
+    return len(" ".join(_MARKER.sub("", text.strip()).split()))
+
+
+def degenerate_reason(text: str, min_chars: int = 20) -> str | None:
+    """Why a reply is no answer (``short``, ``sentinel_mix``, ``repetition``), or ``None``.
 
     Length is counted in characters of the text with the ``[E<n>]`` markers removed and spaces
     collapsed, and the text must hold at least two letters or digits, so a reply that is only a
-    citation, a single character or punctuation never counts as an answer.
+    citation, a single character or punctuation never counts as an answer. ``short`` also covers
+    a correct but terse reply such as ``14 days [E1]``: the floor is the specified one.
     """
     stripped = text.strip()
     plain = " ".join(_MARKER.sub("", stripped).split())
     if len(plain) < min_chars or sum(char.isalnum() for char in plain) < 2:
-        return True
+        return "short"
     if REFUSAL_SENTINEL in stripped and not is_refusal(stripped):
-        return True
+        return "sentinel_mix"
     words = stripped.split()
-    return len(words) >= 12 and len(set(words)) / len(words) < 0.15
+    if len(words) >= 12 and len(set(words)) / len(words) < 0.15:
+        return "repetition"
+    return None
+
+
+def is_degenerate(text: str, min_chars: int = 20) -> bool:
+    """Too short to be an answer, mixed with the refusal sentinel, or stuck in a loop."""
+    return degenerate_reason(text, min_chars) is not None
 
 
 class AnswerGenerator:
@@ -197,6 +213,7 @@ class AnswerGenerator:
         warnings: list[str] = []
         failure: RagError | None = None
         raised = False
+        hint = ""  # added to the retry's prompt after a reply that was too short
         made = 0  # model calls started: a call that failed still counts, and still costs time
         notes: list[str] = []  # one line per attempt: how it ended, so a failure can be read
         try:
@@ -207,7 +224,7 @@ class AnswerGenerator:
                 request = GenerationRequest(
                     request_id,
                     rendered.system_prompt,
-                    rendered.prompt,
+                    rendered.prompt + hint,
                     GenerationParams(temperature, max_new, self._llm.limits().context_window),
                 )
                 made += 1
@@ -235,7 +252,9 @@ class AnswerGenerator:
                     }:
                         raise
                     failure = error
-                    notes[-1] += f",problem={error.code.value}"
+                    notes[-1] += self._rejection(error, result.text)
+                    if error.context.get("reason") == "short":
+                        hint = _SHORT_HINT
                     _log.warning("generation.retry", attempt=attempt, code=error.code.value)
                     if error.code is ErrorCode.E_DEGENERATE_ANSWER and (
                         result.finish_reason is FinishReason.LENGTH
@@ -247,14 +266,14 @@ class AnswerGenerator:
                         max_new = larger
                     continue
                 self._record(outcome)
-                return _with_warnings(outcome, warnings)
+                return _with_warnings(outcome, [*warnings, *(notes if made > 1 else [])])
             assert failure is not None  # noqa: S101 - max_attempts >= 1, so a failure was recorded
             if isinstance(failure, CitationRejected) and self._policy.unverified_on_invalid:
                 outcome = self._unverified(
                     failure, rendered, usage, self._policy.max_attempts, latency
                 )
                 self._record(outcome)
-                return _with_warnings(outcome, [*warnings, *(notes if made > 1 else [])])
+                return _with_warnings(outcome, [*warnings, *notes])
             raise failure
         except RagError as error:
             # what was spent before the failure is not lost: the caller reports it
@@ -372,6 +391,16 @@ class AnswerGenerator:
             )
         return max_new, counted
 
+    def _rejection(self, error: RagError, text: str) -> str:
+        """The tail of an attempt note: why the reply was rejected (and, if asked, what it said)."""
+        note = f",problem={error.code.value}"
+        for key in ("reason", "plain"):
+            if key in error.context:
+                note += f",{key}={error.context[key]}"
+        if self._policy.keep_rejected_text:
+            note += f",text={text.strip()[:120]!r}"
+        return note
+
     def _larger_allowance(self, max_new: int, counted: int) -> int:
         """Twice the allowance, within the model's own cap and what the window leaves."""
         limits = self._llm.limits()
@@ -408,8 +437,13 @@ class AnswerGenerator:
                 AnswerStatus.REFUSED, "", (), None, usage, rendered.prompt_sha256,
                 rendered.template_id, attempts, latency,
             )  # fmt: skip
-        if is_degenerate(text, self._policy.min_answer_chars):
-            raise RagError(ErrorCode.E_DEGENERATE_ANSWER, "the model returned no usable answer")
+        reason = degenerate_reason(text, self._policy.min_answer_chars)
+        if reason is not None:
+            raise RagError(
+                ErrorCode.E_DEGENERATE_ANSWER,
+                "the model returned no usable answer",
+                context={"reason": reason, "plain": plain_length(text)},
+            )
         answer = text.strip()
         check = self._validator.validate(answer, context)
         fatal = [
@@ -463,6 +497,12 @@ class AnswerGenerator:
             citations=len(answer.citations),
             prompt_sha256=answer.prompt_sha256,
         )
+
+
+_SHORT_HINT = (
+    "\n\nYour previous reply was too short to be an answer. Answer again in one complete "
+    "sentence and cite the evidence with its marker."
+)
 
 
 def _with_warnings(answer: GeneratedAnswer, extra: list[str]) -> GeneratedAnswer:

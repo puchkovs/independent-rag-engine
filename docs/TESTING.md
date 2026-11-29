@@ -51,6 +51,10 @@ Sockets stay disabled, so a successful run also shows that nothing is fetched.
 | A failed generation reports `llm_called`, attempts, tokens and attempt notes | `tests/unit/test_generator.py`, `tests/e2e/test_pipeline.py` |
 | Closing a scope returns the model's memory | `tests/contract/test_onnx_release.py` (weak references to the backend die) |
 | The live check's report survives a stop, separates PASS/FAIL/BLOCKED/INTERRUPTED and never holds the key | `tests/unit/test_e2e_support.py`, `tests/e2e/test_llm_e2e_script.py` (a provider that always answers 429, a watchdog trip, a signal) |
+| A correct terse reply is retried with a hint, never accepted; notes name the reason; excerpts are opt-in | `tests/unit/test_generator.py` |
+| A connection timeout is retried (bounded), a read timeout is not; the connect timeout is configurable | `tests/contract/test_chat_adapters.py`, `tests/unit/test_resilience.py` |
+| End-to-end rates count every question, errors included | `tests/unit/test_llm_run.py` |
+| Latency excludes pacing; provider calls, retries and 429s are counted | `tests/e2e/test_llm_e2e_script.py` |
 | End-to-end ingestion | `tests/e2e/test_indexed_ingest_cli.py::test_configured_ingest_publishes_current_version` |
 | D-03 decision recorded | [ADR 0012](adr/0012-embedding-default-evaluation.md) |
 

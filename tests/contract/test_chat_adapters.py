@@ -372,3 +372,33 @@ def test_compat_requires_a_window_and_a_model() -> None:
         OpenAICompatChat(
             "", base_url="http://x", context_window=4096, max_new_tokens=8, counter=COUNTER
         )
+
+
+def test_a_connect_timeout_is_a_retryable_timeout_that_names_its_phase() -> None:
+    def never_connects(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("no handshake", request=request)
+
+    def never_answers(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("no answer", request=request)
+
+    for build in (compat, ollama):
+        with pytest.raises(RagError) as early:
+            asyncio.run(build(never_connects).generate(REQUEST))
+        with pytest.raises(RagError) as late:
+            asyncio.run(build(never_answers).generate(REQUEST))
+        assert early.value.code is ErrorCode.E_PROVIDER_TIMEOUT and early.value.retryable
+        assert early.value.context["phase"] == "connect"
+        assert late.value.code is ErrorCode.E_PROVIDER_TIMEOUT
+        assert late.value.context["phase"] == "read"  # the request may be in flight: not retried
+
+
+def test_compat_the_connect_timeout_is_configurable_and_never_above_the_request_timeout() -> None:
+    def client(connect: float, total: float) -> httpx.AsyncClient:
+        llm = OpenAICompatChat(
+            "m", base_url="http://x", context_window=4096, max_new_tokens=64, counter=COUNTER,
+            timeout_s=total, connect_timeout_s=connect,
+        )  # fmt: skip
+        return llm._client
+
+    assert client(15.0, 120.0).timeout.connect == 15.0
+    assert client(15.0, 10.0).timeout.connect == 10.0

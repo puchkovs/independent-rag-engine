@@ -150,6 +150,9 @@ class LlmSettings(_Section):
     think: bool = False
     """Let a reasoning-capable Ollama model think; off, so the answer budget is not spent on it."""
     max_retries: int = Field(default=2, ge=0, le=10)
+    connect_timeout_s: float = Field(default=10.0, gt=0, le=120)
+    """How long to wait for the connection to the server (never more than ``request_timeout_s``).
+    A connection that was not made sent nothing, so it is the one timeout that is retried."""
     max_retry_wait_s: float = Field(default=30.0, ge=0, le=600)
     """The longest single wait before a retry (a provider's ``Retry-After`` included); a rate limit
     that asks for more fails at once with the time to come back, instead of sleeping."""
@@ -194,6 +197,9 @@ class AnswerSettings(_Section):
     """Treat a cited sentence that shares too little vocabulary with its evidence as unverified."""
     min_answer_chars: int = Field(default=20, ge=2, le=1000)
     """An answer shorter than this (citation markers excluded) is never returned as an answer."""
+    keep_rejected_text: bool = False
+    """Keep a bounded excerpt of each rejected reply in the attempt notes of the diagnostics
+    (to diagnose a model; off, because the notes reach the logs and the API's warnings)."""
     release_models: bool = True
     """Drop the in-process embedder and reranker before a local model is called (one-shot use)."""
 
