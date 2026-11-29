@@ -146,6 +146,40 @@ def test_the_script_checks_every_stage_and_never_prints_the_key(
         assert checks[name]["passed"], checks[name]
     assert code == 0 and report["all_passed"] and "Ollama" in report["note"]
     assert report["numbers"]["quality_exploratory"]["prompt_tokens"] > 0
+    lines = report["questions"]  # one diagnostic line per asked question, with no text in it
+    assert len(lines) == 14 and report["failure"] is None
+    assert all(
+        {"status", "attempts", "prompt_tokens", "warnings", "total_ms"} <= set(x) for x in lines
+    )
+    assert any(x["llm_called"] and x["attempts"] >= 1 for x in lines)
+
+
+def test_a_failure_in_the_run_is_written_into_the_report_and_fails_the_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = load_script()
+    configure(script, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    install(monkeypatch, [])
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError(f"Event loop is closed (key {KEY})")
+
+    monkeypatch.setattr(script, "error_checks", broken)  # the last stage dies, like a bad shutdown
+    out = tmp_path / "report.json"
+    code = script.main(args(tmp_path, "--output", str(out)))
+    printed = capsys.readouterr()
+    report = json.loads(out.read_text())
+    assert code == 1 and report["all_passed"] is False
+    assert (
+        report["failure"]["type"] == "RuntimeError"
+        and "Event loop is closed" in report["failure"]["message"]
+    )
+    assert any(
+        c["name"] == "ingestion" and c["passed"] for c in report["checks"]
+    )  # earlier stages kept
+    assert len(report["questions"]) == 14
+    assert KEY not in out.read_text() and KEY not in printed.out and KEY not in printed.err
 
 
 def test_it_refuses_without_approval_a_private_corpus_or_a_key(

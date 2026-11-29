@@ -34,6 +34,7 @@ from rag_engine.domain import (
     require,
 )
 from rag_engine.generation.citations import CitationValidator
+from rag_engine.generation.streams import closing
 from rag_engine.generation.templates import RenderedPrompt, render_answer
 from rag_engine.observability import get_logger
 from rag_engine.ports import (
@@ -195,6 +196,7 @@ class AnswerGenerator:
         latency = 0
         warnings: list[str] = []
         failure: RagError | None = None
+        raised = False
         for attempt in range(1, self._policy.max_attempts + 1):
             temperature = (
                 self._policy.temperature if attempt == 1 else self._policy.retry_temperature
@@ -212,6 +214,8 @@ class AnswerGenerator:
             )
             latency += result.latency_ms
             warnings = self._inspect(result.usage.prompt_tokens, counted, result.finish_reason)
+            if raised:
+                warnings.append("answer_budget_raised")
             try:
                 outcome = self._finalize(result.text, context, rendered, usage, attempt, latency)
             except RagError as error:
@@ -219,6 +223,14 @@ class AnswerGenerator:
                     raise
                 failure = error
                 _log.warning("generation.retry", attempt=attempt, code=error.code.value)
+                if error.code is ErrorCode.E_DEGENERATE_ANSWER and (
+                    result.finish_reason is FinishReason.LENGTH
+                ):
+                    # cut off by the allowance before any visible text: a reasoning model
+                    # spends it on hidden thought, so the same allowance would fail again
+                    larger = self._larger_allowance(max_new, counted)
+                    raised = raised or larger > max_new
+                    max_new = larger
                 continue
             self._record(outcome)
             return _with_warnings(outcome, warnings)
@@ -269,20 +281,22 @@ class AnswerGenerator:
         deciding = True
         sent = False
         try:
-            async for delta in self._llm.stream(request):
-                full += delta.text
-                if verified_only:
-                    continue
-                if not deciding:
-                    sent = True
-                    yield DeltaEvent(delta.text)
-                    continue
-                held += delta.text
-                probe = held.lstrip(_WRAPPING)
-                if probe and not REFUSAL_SENTINEL.startswith(probe):
-                    deciding = False
-                    sent = True
-                    yield DeltaEvent(held)
+            # closing this generator closes the provider's stream too, in this loop, at once
+            async with closing(self._llm.stream(request)) as deltas:
+                async for delta in deltas:
+                    full += delta.text
+                    if verified_only:
+                        continue
+                    if not deciding:
+                        sent = True
+                        yield DeltaEvent(delta.text)
+                        continue
+                    held += delta.text
+                    probe = held.lstrip(_WRAPPING)
+                    if probe and not REFUSAL_SENTINEL.startswith(probe):
+                        deciding = False
+                        sent = True
+                        yield DeltaEvent(held)
             if not verified_only and deciding and held and not is_refusal(held):
                 sent = True
                 yield DeltaEvent(held)
@@ -326,6 +340,13 @@ class AnswerGenerator:
                 },
             )
         return max_new, counted
+
+    def _larger_allowance(self, max_new: int, counted: int) -> int:
+        """Twice the allowance, within the model's own cap and what the window leaves."""
+        limits = self._llm.limits()
+        return max(
+            max_new, min(2 * max_new, limits.max_new_tokens, limits.context_window - counted)
+        )
 
     def _inspect(self, reported: int, counted: int, finish: FinishReason) -> list[str]:
         window = self._llm.limits().context_window

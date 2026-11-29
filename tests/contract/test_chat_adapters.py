@@ -287,6 +287,25 @@ def test_compat_length_finish_is_reported() -> None:
     assert result.finish_reason is FinishReason.LENGTH and result.usage.prompt_tokens > 0
 
 
+def test_compat_a_reasoning_model_cut_off_before_any_text_is_an_empty_length_reply() -> None:
+    # the allowance went to hidden reasoning: content is null, the usage still counts that thought
+    body = {
+        "choices": [
+            {"message": {"content": None, "reasoning": "thinking..."}, "finish_reason": "length"}
+        ],
+        "usage": {"prompt_tokens": 40, "completion_tokens": 256},
+    }
+    result = asyncio.run(compat(lambda r: httpx.Response(200, json=body)).generate(REQUEST))
+    assert result.text == "" and result.finish_reason is FinishReason.LENGTH
+    assert result.usage.completion_tokens == 256  # reasoning tokens are billed and reported
+
+
+def test_compat_null_content_without_a_length_cut_is_still_refused() -> None:
+    body = {"choices": [{"message": {"content": None}, "finish_reason": "stop"}]}
+    with pytest.raises(RagError):
+        asyncio.run(compat(lambda r: httpx.Response(200, json=body)).generate(REQUEST))
+
+
 def test_compat_stream_equals_generate() -> None:
     chunks = [
         {"choices": [{"delta": {"role": "assistant"}}]},

@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -149,6 +150,22 @@ class LlmSettings(_Section):
     think: bool = False
     """Let a reasoning-capable Ollama model think; off, so the answer budget is not spent on it."""
     max_retries: int = Field(default=2, ge=0, le=10)
+
+    @property
+    def runs_on_this_machine(self) -> bool:
+        """Whether the model shares this machine's memory (a local daemon, a loopback or private
+        address). Only then does freeing the in-process models before it runs make sense."""
+        address = self.base_url
+        if address is None:
+            return self.provider == "ollama"  # the default Ollama address is the local daemon
+        host = (urlsplit(address).hostname or "").lower()
+        if host == "localhost" or host.endswith(".localhost"):
+            return True
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return ip.is_loopback or ip.is_private
 
     @model_validator(mode="after")
     def _require_window_when_enabled(self) -> LlmSettings:

@@ -32,8 +32,13 @@ class OllamaEmbedder:
             raise RagError(ErrorCode.E_CONFIG_INVALID, "Ollama timeout must be positive")
         self._model = model
         self._keep_alive = keep_alive
+        # no connection outlives its request: a pooled one belongs to the loop that opened it, and
+        # callers run several loops (see ``rag_engine.llm._http.NO_KEEPALIVE``, the same rule)
         self._client = client or httpx.AsyncClient(
-            base_url=base_url, timeout=timeout_s, trust_env=False
+            base_url=base_url,
+            timeout=timeout_s,
+            trust_env=False,
+            limits=httpx.Limits(max_keepalive_connections=0),
         )
         self._owns_client = client is None
 

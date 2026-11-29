@@ -78,6 +78,37 @@ def test_an_empty_reply_is_retried_once_with_a_warmer_temperature() -> None:
     assert result.usage.completion_tokens >= 7  # usage is summed over attempts
 
 
+def test_a_reply_cut_off_before_any_text_is_retried_with_a_larger_allowance() -> None:
+    # a reasoning model spends the allowance on hidden thought and returns nothing visible
+    gen, llm = generator(
+        Reply("", FinishReason.LENGTH), Reply(GOOD), policy=GenerationPolicy(max_new_tokens=200)
+    )
+    result = answer(gen)
+    assert result.status is AnswerStatus.ANSWERED and result.attempts == 2
+    first, second = (c.params.max_new_tokens for c in llm.calls)
+    assert second == 2 * first
+    assert "answer_budget_raised" in result.warnings
+
+
+def test_the_larger_allowance_never_passes_the_models_own_cap() -> None:
+    gen, llm = generator(
+        Reply("", FinishReason.LENGTH),
+        Reply(GOOD),
+        policy=GenerationPolicy(max_new_tokens=700),
+        max_new=900,
+    )
+    answer(gen)
+    first, second = (c.params.max_new_tokens for c in llm.calls)
+    assert (first, second) == (700, 900)
+
+
+def test_an_empty_reply_that_ended_normally_keeps_the_allowance() -> None:
+    gen, llm = generator(Reply("   "), Reply(GOOD))
+    result = answer(gen)
+    first, second = (c.params.max_new_tokens for c in llm.calls)
+    assert first == second and "answer_budget_raised" not in result.warnings
+
+
 def test_a_degenerate_answer_twice_is_an_error() -> None:
     gen, _ = generator(Reply(""), Reply("the the the the the the the the the the the the the"))
     with pytest.raises(RagError) as info:

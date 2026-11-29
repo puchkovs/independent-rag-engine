@@ -54,9 +54,20 @@ of the Ollama process separately (`/usr/bin/time -v` or `ps`), since it runs out
 `eval/scripts/llm_e2e.py` runs the whole pipeline against a real chat provider (Groq or any
 OpenAI-compatible endpoint) and checks ingestion, retrieval, generation with citation validation,
 refusal on insufficient evidence, streaming, cancellation, and three provider failures (a wrong key,
-an unknown model, an unreachable server). It was tested against a scripted fake endpoint
-(`tests/e2e/test_llm_e2e_script.py`); it **has not been run against a real provider**, because no key
-was configured for this project on the reference machine (2026-11-28) and none was used.
+an unknown model, an unreachable server). It runs in one event loop and **always writes its report**:
+if a stage or the shutdown fails, the failure (type, message, no key) is recorded in the report, the
+exit code is 1, and the lines of the questions already asked are kept. The report has one line per
+question (status, error code and stage, attempts, prompt and completion tokens, warnings, stage
+times, answer length; never the text).
+
+First real run (Groq, `openai/gpt-oss-20b`, 2026-11-29): the key was valid and the first question was
+answered with a citation, then every later question failed with `E_RESOURCE_GATE` at retrieval and the
+process ended with `RuntimeError: Event loop is closed`. Both were product defects, not provider
+problems: a released in-process embedder could never be used again, and the HTTP client's pooled
+connection outlived the loop that had opened it. Both are fixed and covered by regression tests
+(`tests/contract/test_onnx_release.py`, `tests/integration/test_http_event_loops.py`, against a real
+local HTTP server); the first `E_DEGENERATE_ANSWER` was a reasoning model spending its whole 256-token
+allowance on hidden thought, handled by a larger allowance on the retry. The run has to be repeated.
 
 ```bash
 export GROQ_API_KEY=...        # supplied by the owner; read from the environment only
@@ -69,7 +80,8 @@ uv run python eval/scripts/llm_e2e.py --approved \
 Rules the script enforces: it refuses to start without `--approved` (the owner agreed to use this
 provider and its cost), refuses any corpus outside `eval/corpus` (public synthetic text only, nothing
 private is ever sent), never prints or stores the key and asserts that the key is in none of its
-output, and sends about 30 requests of at most 256 new tokens (the report gives the token totals).
+output, and sends about 30 requests of at most `--max-new-tokens` (default 1024, a cap and not a spend; a reasoning
+model needs room for its thought; the report gives the token totals).
 
 **What a hosted provider does not show.** It checks the OpenAI-compatible adapter and the pipeline.
 It says nothing about a local Ollama server (the native `/api/chat` adapter, `keep_alive`, the

@@ -11,6 +11,7 @@ from __future__ import annotations
 import gc
 import importlib
 import math
+import threading
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Protocol, cast
@@ -47,6 +48,34 @@ def exact_pair_counter(model_dir: Path) -> Callable[[str, str], int]:
     return count
 
 
+def _load_backend(name: str, model_dir: Path, threads: int) -> _Backend:
+    """Build the FastEmbed cross-encoder from the pinned local directory."""
+    try:
+        fastembed = importlib.import_module("fastembed.rerank.cross_encoder")
+    except ImportError as exc:
+        raise RagError(
+            ErrorCode.E_CONFIG_INVALID, "the rerank extra is required for this provider"
+        ) from exc
+    try:
+        return cast(
+            _Backend,
+            fastembed.TextCrossEncoder(
+                model_name=name,
+                specific_model_path=str(model_dir.resolve()),
+                local_files_only=True,
+                threads=threads,
+                providers=["CPUExecutionProvider"],
+            ),
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RagError(
+            ErrorCode.E_PROVIDER_UNAVAILABLE,
+            "the local reranker model could not be loaded",
+            retryable=False,
+            context={"error_type": type(exc).__name__},
+        ) from exc
+
+
 class OnnxCrossEncoder:
     def __init__(
         self,
@@ -68,36 +97,32 @@ class OnnxCrossEncoder:
         self._max_pair_tokens = max_pair_tokens
         self._batch_size = batch_size
         self._count = pair_counter or exact_pair_counter(model_dir)
+        self._model_dir = model_dir
+        self._revision = revision
+        self._threads = threads
+        self._reloadable = backend is None  # an injected backend cannot be rebuilt
+        self._load_lock = threading.Lock()
         if backend is None:
-            try:
-                fastembed = importlib.import_module("fastembed.rerank.cross_encoder")
-            except ImportError as exc:
-                raise RagError(
-                    ErrorCode.E_CONFIG_INVALID, "the rerank extra is required for this provider"
-                ) from exc
-            try:
-                backend = cast(
-                    _Backend,
-                    fastembed.TextCrossEncoder(
-                        model_name=name,
-                        specific_model_path=str(model_dir.resolve()),
-                        local_files_only=True,
-                        threads=threads,
-                        providers=["CPUExecutionProvider"],
-                    ),
-                )
-            except (OSError, ValueError, RuntimeError) as exc:
-                raise RagError(
-                    ErrorCode.E_PROVIDER_UNAVAILABLE,
-                    "the local reranker model could not be loaded",
-                    retryable=False,
-                    context={"error_type": type(exc).__name__},
-                ) from exc
+            backend = _load_backend(name, model_dir, threads)
         self._backend: _Backend | None = backend
 
+    def _ensure_backend(self) -> _Backend:
+        """The loaded model; after ``release`` it is built again, fingerprint checked again."""
+        with self._load_lock:
+            if self._backend is None:
+                if not self._reloadable:
+                    raise RagError(
+                        ErrorCode.E_RESOURCE_GATE, "an injected reranker backend was released"
+                    )
+                if model_directory_digest(self._model_dir) != self._revision:
+                    raise RagError(ErrorCode.E_EMBED_MODEL_MISMATCH, "reranker model files changed")
+                self._backend = _load_backend(self._name, self._model_dir, self._threads)
+            return self._backend
+
     def release(self) -> None:
-        """Drop the loaded model; a later call is refused (see ``OnnxEmbedder.release``)."""
-        self._backend = None
+        """Drop the loaded model; the next rerank loads it again (see ``OnnxEmbedder.release``)."""
+        with self._load_lock:
+            self._backend = None
         gc.collect()
 
     def rerank(
@@ -106,9 +131,6 @@ class OnnxCrossEncoder:
         pool = list(candidates[: budget.pool_size])
         if not pool:
             return []
-        backend = self._backend
-        if backend is None:
-            raise RagError(ErrorCode.E_RESOURCE_GATE, "the reranker model was released from memory")
         for candidate in pool:
             tokens = self._count(query, candidate.text)
             if tokens > self._max_pair_tokens:
@@ -118,6 +140,7 @@ class OnnxCrossEncoder:
                     context={"tokens": tokens, "limit": self._max_pair_tokens},
                 )
         texts = [c.text for c in pool]
+        backend = self._ensure_backend()
         scores = [float(s) for s in backend.rerank(query, texts, self._batch_size)]
         if len(scores) != len(pool) or not all(math.isfinite(s) for s in scores):
             raise RagError(

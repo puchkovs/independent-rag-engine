@@ -15,7 +15,13 @@ from typing import Any
 import httpx
 
 from rag_engine.domain import ErrorCode, RagError
-from rag_engine.llm._http import invalid_response, status_error, stream_error, transport_error
+from rag_engine.llm._http import (
+    NO_KEEPALIVE,
+    invalid_response,
+    status_error,
+    stream_error,
+    transport_error,
+)
 from rag_engine.ports import (
     Delta,
     FinishReason,
@@ -56,6 +62,7 @@ class OpenAICompatChat:
             headers=headers,
             timeout=httpx.Timeout(timeout_s, connect=min(timeout_s, 5.0)),
             trust_env=False,
+            limits=NO_KEEPALIVE,
         )
         self._owns_client = client is None
 
@@ -100,11 +107,15 @@ class OpenAICompatChat:
         choice = _first_choice(data)
         message = choice.get("message")
         text = message.get("content") if isinstance(message, dict) else None
+        finish = _finish(choice)
+        if text is None and finish is FinishReason.LENGTH and isinstance(message, dict):
+            # a reasoning model cut off inside its hidden thought: the visible text is empty
+            text = ""
         if not isinstance(text, str):
             raise invalid_response(_PROVIDER, "no message content")
         return GenerationResult(
             text=text,
-            finish_reason=_finish(choice),
+            finish_reason=finish,
             usage=self._usage(data, request, text),
         )
 

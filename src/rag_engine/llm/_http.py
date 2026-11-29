@@ -13,6 +13,16 @@ import httpx
 
 from rag_engine.domain import ContextValue, ErrorCode, RagError
 
+NO_KEEPALIVE = httpx.Limits(max_keepalive_connections=0)
+"""No connection outlives its request.
+
+A pooled connection belongs to the event loop that opened it. The command line, the evaluation
+scripts and the tests call ``asyncio.run`` several times while one client lives, and the container
+closes the client in yet another loop; a kept-alive connection of a closed loop then fails the next
+call or the close with ``RuntimeError: Event loop is closed``. Closing each connection inside the
+request that used it leaves nothing bound to a loop, for the price of a new connection per request
+(a handshake, small next to a model's answer time)."""
+
 _EXCERPT = 200
 _MEMORY_HINTS = ("out of memory", "unable to allocate", "not enough memory", "requires more")
 

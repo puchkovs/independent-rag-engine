@@ -48,6 +48,7 @@ from rag_engine.generation.generator import (
     GeneratedAnswer,
     RetractEvent,
 )
+from rag_engine.generation.streams import closing
 from rag_engine.observability import get_logger, request_scope
 from rag_engine.pipeline.budget import StageShares, TimeBudget
 from rag_engine.ports import Clock, TokenCounter, TokenUsage
@@ -242,13 +243,15 @@ class RagPipeline:
                         return
                     yield EvidenceEvent(prepared.context.evidence)
                     self._release_models()
-                    async for item in self._generated_events(
-                        query, prepared, budget, verified_only
-                    ):
-                        if isinstance(item, PipelineAnswer):
-                            yield FinalEvent(self._logged(item))
-                            return
-                        yield item
+                    # a consumer that leaves early must reach the model's stream (not the GC)
+                    async with closing(
+                        self._generated_events(query, prepared, budget, verified_only)
+                    ) as events:
+                        async for item in events:
+                            if isinstance(item, PipelineAnswer):
+                                yield FinalEvent(self._logged(item))
+                                return
+                            yield item
                 except asyncio.CancelledError:
                     _log.warning("pipeline.cancelled", elapsed_ms=budget.elapsed_ms())
                     raise

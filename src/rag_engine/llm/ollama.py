@@ -19,7 +19,13 @@ from typing import Any
 import httpx
 
 from rag_engine.domain import ErrorCode, RagError
-from rag_engine.llm._http import invalid_response, status_error, stream_error, transport_error
+from rag_engine.llm._http import (
+    NO_KEEPALIVE,
+    invalid_response,
+    status_error,
+    stream_error,
+    transport_error,
+)
 from rag_engine.ports import (
     Delta,
     FinishReason,
@@ -58,6 +64,7 @@ class OllamaChat:
             base_url=base_url,
             timeout=httpx.Timeout(timeout_s, connect=min(timeout_s, 5.0)),
             trust_env=False,
+            limits=NO_KEEPALIVE,
         )
         self._owns_client = client is None
 

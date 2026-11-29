@@ -546,7 +546,9 @@ class DefaultContainer:
                     ),
                     release_models=(
                         searcher.release_models
-                        if release_models and answer.release_models
+                        if release_models
+                        and answer.release_models
+                        and settings.llm.runs_on_this_machine
                         else None
                     ),
                 )
