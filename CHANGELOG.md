@@ -5,6 +5,23 @@ project until a release is cut.
 
 ## [Unreleased]
 
+### Live E2E round 3: terse answers, connect timeouts, end-to-end metrics
+- Found in the third live run (Groq, GPT-OSS; 9 cases and 11 of 14 questions passed, 0 blocked): two
+  questions failed `E_DEGENERATE_ANSWER` because a correct terse reply (`14 days [E1]`, `HTTP status 429.
+  [E1]`) is under the specified 20-character floor, which the pinned prompt ("keep the answer short")
+  invites; two failed `E_PROVIDER_TIMEOUT` after exactly 5 s, the fixed connection timeout. The floor,
+  the prompt and the citation validation are **unchanged**.
+- A reply that was too short is retried with one sentence asking for a complete sentence; attempt notes
+  name the reason (`reason=short`, `plain=<chars>`) and, with `[answer] keep_rejected_text`, keep an
+  excerpt. Fix: the notes of a retried answer were dropped on success (only failures kept them).
+- Timeouts name their phase; a connection timeout is retried (bounded), a read timeout is not;
+  `[llm] connect_timeout_s` (default 10 s) replaces the fixed 5 s. `ResilientLLM.stats` counts every
+  call, retry, 429, connect timeout and wait; the live check reports them.
+- Metrics: `RunSummary.end_to_end` (coverage, error rate, success rate, answerable-answered,
+  unanswerable-refused and fully-correct shares over **every** question); the existing metrics stay
+  conditional on a reply that exists and say so; a lexical judge is labelled as not semantic or human.
+- Live check: a question's latency no longer contains the pacing wait (it had inflated p95 to 55 s).
+
 ### Live E2E round 2: rate limits, accounting, memory, durable report
 - Rate limits: a 429 now carries the provider's wait (`Retry-After`, Groq/OpenAI `x-ratelimit-reset-*`);
   `ResilientLLM` waits it out as a floor with jitter, never beyond `max_retry_wait_s` (new `[llm]` setting,

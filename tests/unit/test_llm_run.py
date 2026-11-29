@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from rag_engine.context.prompt import REFUSAL_SENTINEL
 from rag_engine.domain import AskStatus, RetrievalQuery
 from rag_engine.evaluation.dataset import GoldRef, Provenance, Question, Review
@@ -139,3 +141,36 @@ def test_an_empty_run_has_no_metrics_rather_than_zero() -> None:
     assert summary.questions == 0
     assert summary.answer_correctness is None and summary.faithfulness is None
     assert summary.latency_p50_s is None and summary.latency_max_s is None
+
+
+def test_the_end_to_end_rates_count_every_question_errors_included() -> None:
+    errored = {"status": AskStatus.ERROR, "text": "", "claim_verdicts": (),
+               "claim_supported_by_citation": (), "fact_coverage": None, "exact": None,
+               "cited_documents": (), "markers_total": 0, "markers_valid": 0,
+               "error_code": "E_PROVIDER_TIMEOUT"}  # fmt: skip
+    refused = {**errored, "status": AskStatus.INSUFFICIENT_EVIDENCE, "error_code": None,
+               "answerable": False, "gold_documents": ()}  # fmt: skip
+    records = [
+        record(question_id="a"),  # answerable, answered, correct
+        record(question_id="b", **errored),  # answerable, failed
+        record(question_id="c", **errored),  # answerable, failed
+        record(question_id="d", **refused),  # unanswerable, refused
+    ]
+    summary = summarize_records(records, judge_id="lexical/1")
+    e2e = summary.end_to_end
+    assert e2e["questions"] == 4 and e2e["errors"] == 2 and e2e["settled"] == 2
+    assert e2e["coverage"] == 0.5 and e2e["error_rate"] == 0.5
+    assert e2e["success_rate"] == 0.5  # an answered answerable one and a refused unanswerable one
+    assert e2e["answerable_answered_rate"] == pytest.approx(1 / 3)  # failures are in the base
+    assert e2e["unanswerable_refused_rate"] == 1.0
+    assert e2e["fully_correct_rate"] == pytest.approx(1 / 3)
+    # the conditional metrics keep their meaning: over the replies that exist
+    assert summary.answer_correctness == 1.0
+    assert any("conditional" in note and "end_to_end" in note for note in summary.notes)
+
+
+def test_a_lexical_judge_is_never_presented_as_semantic_or_human_review() -> None:
+    summary = summarize_records([record(question_id="a")], judge_id="lexical/1")
+    assert any("not a semantic or human evaluation" in note for note in summary.notes)
+    other = summarize_records([record(question_id="a")], judge_id="llm/x")
+    assert not any("not a semantic or human evaluation" in note for note in other.notes)

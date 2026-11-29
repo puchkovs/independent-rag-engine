@@ -44,8 +44,22 @@ def excerpt(text: str, secret: str | None = None) -> str:
 
 
 def transport_error(provider: str, exc: httpx.HTTPError) -> RagError:
+    """A transport failure. A timeout names its phase: only ``connect`` is known to have sent
+    nothing, so only that one is safe for a caller to repeat without risking a second charge."""
+    if isinstance(exc, httpx.ConnectTimeout):
+        return RagError(
+            ErrorCode.E_PROVIDER_TIMEOUT,
+            f"{provider} did not accept the connection in time",
+            retryable=True,
+            context={"phase": "connect"},
+        )
     if isinstance(exc, httpx.TimeoutException):
-        return RagError(ErrorCode.E_PROVIDER_TIMEOUT, f"{provider} request timed out")
+        phase = {httpx.ReadTimeout: "read", httpx.WriteTimeout: "write", httpx.PoolTimeout: "pool"}
+        return RagError(
+            ErrorCode.E_PROVIDER_TIMEOUT,
+            f"{provider} request timed out",
+            context={"phase": phase.get(type(exc), "read")},
+        )
     return RagError(ErrorCode.E_PROVIDER_UNAVAILABLE, f"{provider} is unreachable")
 
 

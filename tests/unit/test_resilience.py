@@ -362,3 +362,46 @@ def test_cancelling_during_a_rate_limit_wait_frees_the_slot_and_leaves_no_state(
         assert await asyncio.wait_for(llm.generate(REQUEST), 2) == OK  # the slot came back
 
     run(scenario())
+
+
+# ------------------------------------------------------------- timeouts and statistics (round 3)
+
+
+def timed_out(phase: str) -> RagError:
+    return RagError(
+        ErrorCode.E_PROVIDER_TIMEOUT,
+        "timed out",
+        retryable=phase == "connect",
+        context={"phase": phase},
+    )
+
+
+def test_a_connect_timeout_is_retried_because_nothing_was_sent() -> None:
+    inner = Flaky([timed_out("connect")])
+    llm, pause, _ = wrap(inner)
+    assert run(llm.generate(REQUEST)) == OK and inner.calls == 2 and pause.waits == [0.5]
+
+
+def test_connect_timeouts_stay_within_max_retries() -> None:
+    inner = Flaky([timed_out("connect")] * 9)
+    llm, _, _ = wrap(inner, max_retries=2)
+    with pytest.raises(RagError) as info:
+        run(llm.generate(REQUEST))
+    assert inner.calls == 3 and info.value.context["provider_calls"] == 3
+
+
+def test_a_read_timeout_is_not_retried() -> None:
+    inner = Flaky([timed_out("read")])
+    llm, _, _ = wrap(inner)
+    with pytest.raises(RagError):
+        run(llm.generate(REQUEST))
+    assert inner.calls == 1  # the request may have been served and billed
+
+
+def test_the_statistics_count_every_call_retry_and_wait() -> None:
+    inner = Flaky([limited(2.0), timed_out("connect")])
+    llm, _, _ = wrap(inner)
+    run(llm.generate(REQUEST))
+    stats = llm.stats
+    assert (stats.provider_calls, stats.retries, stats.rate_limited) == (3, 2, 1)
+    assert stats.connect_timeouts == 1 and stats.waited_s == pytest.approx(2.0 + 1.0)
