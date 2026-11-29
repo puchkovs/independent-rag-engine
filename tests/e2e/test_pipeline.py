@@ -67,6 +67,27 @@ def test_no_hits_is_insufficient_without_a_model_call() -> None:
     assert r.llm.calls == ()
 
 
+def test_a_failed_generation_still_reports_the_calls_and_tokens_it_cost() -> None:
+    result = ask(rig(Reply(""), Reply("")))
+    assert result.status is AskStatus.ERROR and result.error is not None
+    assert result.error.code is ErrorCode.E_DEGENERATE_ANSWER
+    d = result.diagnostics
+    assert d.llm_called and d.attempts == 2
+    assert d.usage is not None and d.usage.prompt_tokens > 0
+
+
+def test_a_provider_failure_before_any_answer_is_still_a_model_call() -> None:
+    down = RagError(ErrorCode.E_RATE_LIMITED, "slow down")
+    result = ask(rig(Fail(down)))
+    assert result.status is AskStatus.ERROR and result.diagnostics.llm_called
+    assert result.diagnostics.attempts == 1
+
+
+def test_a_gate_refusal_makes_no_model_call_even_on_the_error_path() -> None:
+    r = rig(dense_threshold=5.0)
+    assert not ask(r, mode=RetrievalMode.DENSE).diagnostics.llm_called
+
+
 def test_the_model_saying_the_evidence_is_missing_is_insufficient_evidence() -> None:
     result = ask(rig(Reply(REFUSAL_SENTINEL)))
     assert result.status is AskStatus.INSUFFICIENT_EVIDENCE

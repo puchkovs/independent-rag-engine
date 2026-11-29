@@ -47,6 +47,10 @@ Sockets stay disabled, so a successful run also shows that nothing is fetched.
 | A released ONNX model works again on the next query (three asks in one process) | `tests/contract/test_onnx_release.py` (fake `fastembed`; reload, fingerprint re-check, worker thread, cross-encoder, pipeline) |
 | No `Event loop is closed` with several loops, a client closed in another loop, a cancelled or abandoned stream | `tests/integration/test_http_event_loops.py` (a real local HTTP/1.1 server with keep-alive; OpenAI-compatible, streaming, Ollama chat and Ollama embeddings) |
 | A reasoning model cut off before any text is retried with a larger allowance | `tests/unit/test_generator.py`, `tests/contract/test_chat_adapters.py` |
+| A 429 is waited out within `Retry-After`, the cap, the deadline and `max_retries`; cancellable | `tests/unit/test_resilience.py`, `tests/unit/test_rate_limit_headers.py`, `tests/contract/test_chat_adapters.py` |
+| A failed generation reports `llm_called`, attempts, tokens and attempt notes | `tests/unit/test_generator.py`, `tests/e2e/test_pipeline.py` |
+| Closing a scope returns the model's memory | `tests/contract/test_onnx_release.py` (weak references to the backend die) |
+| The live check's report survives a stop, separates PASS/FAIL/BLOCKED/INTERRUPTED and never holds the key | `tests/unit/test_e2e_support.py`, `tests/e2e/test_llm_e2e_script.py` (a provider that always answers 429, a watchdog trip, a signal) |
 | End-to-end ingestion | `tests/e2e/test_indexed_ingest_cli.py::test_configured_ingest_publishes_current_version` |
 | D-03 decision recorded | [ADR 0012](adr/0012-embedding-default-evaluation.md) |
 

@@ -189,6 +189,13 @@ class RagError(Exception):
             (type(self), self.code.value, self.message, self.retryable, _thaw(self.context)),
         )
 
+    def annotate(self, **extra: ContextValue) -> None:
+        """Add facts learned while the error propagates (calls made, tokens spent), like a note.
+
+        The code, message and flags never change; existing context keys are kept.
+        """
+        self.context = _freeze_mapping({**self.context, **extra})
+
     def to_dict(self) -> dict[str, object]:
         """Serialise to a plain structure suitable for logs and API problems."""
         return {

@@ -205,7 +205,10 @@ class OnnxEmbedder:
         return await self.embed_documents([text])
 
     def close(self) -> None:
+        """End of use: stop the worker and drop the model, so a scope that ends gives its memory
+        back instead of leaving a resident session behind for the next scope to add to."""
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self.release()
 
     def _ensure_backend(self) -> _Backend:
         """The loaded model; after ``release`` it is built again, from files whose fingerprint is

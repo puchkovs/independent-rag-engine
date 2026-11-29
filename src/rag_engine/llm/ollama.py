@@ -108,7 +108,9 @@ class OllamaChat:
         except httpx.HTTPError as exc:
             raise transport_error(_PROVIDER, exc) from exc
         if response.status_code >= 400:
-            raise status_error(_PROVIDER, response.status_code, response.text)
+            raise status_error(
+                _PROVIDER, response.status_code, response.text, headers=response.headers
+            )
         data = _object(response.text)
         if isinstance(data.get("error"), str):
             raise stream_error(_PROVIDER, data["error"])
@@ -127,7 +129,9 @@ class OllamaChat:
             ) as response:
                 if response.status_code >= 400:
                     body = (await response.aread()).decode("utf-8", errors="replace")
-                    raise status_error(_PROVIDER, response.status_code, body)
+                    raise status_error(
+                        _PROVIDER, response.status_code, body, headers=response.headers
+                    )
                 finished = False
                 async for line in response.aiter_lines():
                     if not line.strip():

@@ -160,3 +160,74 @@ def test_a_pipeline_that_releases_its_models_answers_every_question(
         answer = asyncio.run(pipeline.ask(query(QUESTION, RetrievalMode.DENSE)))
         assert answer.status.value == "answered", answer.error
     assert fake_fastembed.loaded == 3  # at start, then again after the 1st and the 2nd release
+
+
+# ------------------------------------------------- leaving a scope returns the model's memory
+
+
+def test_closing_an_embedder_drops_the_model_it_holds(
+    tmp_path: Path, fake_fastembed: type[FakeBackend]
+) -> None:
+    import gc
+    import weakref
+
+    provider, _ = embedder(tmp_path)
+    asyncio.run(provider.embed_query("one"))
+    backend = weakref.ref(provider._backend)
+    provider.close()
+    gc.collect()
+    assert backend() is None  # the end of a scope used to leave the session resident
+
+
+def test_closing_a_cross_encoder_drops_the_model_it_holds(
+    tmp_path: Path, fake_fastembed: type[FakeBackend]
+) -> None:
+    import gc
+    import weakref
+
+    _, directory = local_model(tmp_path)
+    revision = model_directory_digest(directory)
+    encoder = OnnxCrossEncoder("test/rerank", directory, revision, pair_counter=lambda _q, _t: 5)
+    pool = [Candidate(SimpleNamespace(chunk_id="a"), "short", 1.0)]  # type: ignore[arg-type]
+    pool.append(Candidate(SimpleNamespace(chunk_id="b"), "a longer passage", 1.0))  # type: ignore[arg-type]
+    encoder.rerank("q", pool, RerankBudget())
+    backend = weakref.ref(encoder._backend)
+    encoder.close()
+    gc.collect()
+    assert backend() is None
+
+
+def test_closing_a_rerank_stage_releases_its_model() -> None:
+    from rag_engine.retrieval.rerank import RerankStage
+
+    class Spy:
+        released = 0
+
+        def rerank(self, *_: Any) -> Sequence[Any]:
+            return []
+
+        def release(self) -> None:
+            type(self).released += 1
+
+    stage = RerankStage(Spy(), RerankBudget(pool_size=5, timeout_s=1.0))
+    stage.close()
+    assert Spy.released == 1
+
+
+def test_closing_the_built_embedding_releases_and_trims(
+    tmp_path: Path, fake_fastembed: type[FakeBackend], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rag_engine import container
+
+    trimmed: list[int] = []
+
+    def count() -> bool:
+        trimmed.append(1)
+        return True
+
+    monkeypatch.setattr(container, "trim_heap", count)
+    provider, _ = embedder(tmp_path)
+    asyncio.run(provider.embed_query("one"))
+    built = container.BuiltEmbedding(provider._model, provider)
+    asyncio.run(built.aclose())
+    assert provider._backend is None and trimmed == [1]

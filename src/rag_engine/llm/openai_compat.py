@@ -99,7 +99,13 @@ class OpenAICompatChat:
         except httpx.HTTPError as exc:
             raise transport_error(_PROVIDER, exc) from exc
         if response.status_code >= 400:
-            raise status_error(_PROVIDER, response.status_code, response.text, self._secret)
+            raise status_error(
+                _PROVIDER,
+                response.status_code,
+                response.text,
+                self._secret,
+                headers=response.headers,
+            )
         try:
             data = response.json()
         except ValueError as exc:
@@ -126,7 +132,13 @@ class OpenAICompatChat:
             ) as response:
                 if response.status_code >= 400:
                     body = (await response.aread()).decode("utf-8", errors="replace")
-                    raise status_error(_PROVIDER, response.status_code, body, self._secret)
+                    raise status_error(
+                        _PROVIDER,
+                        response.status_code,
+                        body,
+                        self._secret,
+                        headers=response.headers,
+                    )
                 finished = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):

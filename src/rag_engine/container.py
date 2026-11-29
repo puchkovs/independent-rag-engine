@@ -128,6 +128,7 @@ class BuiltEmbedding:
             await self.provider.aclose()
         elif isinstance(self.provider, OnnxEmbedder):
             self.provider.close()
+            trim_heap()  # the dropped session's pages go back to the system
 
 
 def build_embedding(settings: EmbeddingSettings, clock: Clock) -> BuiltEmbedding:
@@ -230,6 +231,7 @@ def build_chat(
     policy = ResiliencePolicy(
         timeout_s=settings.request_timeout_s,
         max_retries=settings.max_retries,
+        max_wait_s=settings.max_retry_wait_s,
         concurrency=concurrency,
     )
     return BuiltChat(ResilientLLM(inner, policy), inner)
@@ -503,6 +505,7 @@ class DefaultContainer:
         finally:
             if stage is not None:
                 stage.close()
+                trim_heap()
             if built is not None:
                 run_sync(built.aclose())
             store.close()

@@ -150,6 +150,9 @@ class LlmSettings(_Section):
     think: bool = False
     """Let a reasoning-capable Ollama model think; off, so the answer budget is not spent on it."""
     max_retries: int = Field(default=2, ge=0, le=10)
+    max_retry_wait_s: float = Field(default=30.0, ge=0, le=600)
+    """The longest single wait before a retry (a provider's ``Retry-After`` included); a rate limit
+    that asks for more fails at once with the time to come back, instead of sleeping."""
 
     @property
     def runs_on_this_machine(self) -> bool:

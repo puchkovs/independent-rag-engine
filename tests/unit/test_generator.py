@@ -383,3 +383,34 @@ def test_a_verified_stream_reports_unverified_without_sending_any_text() -> None
 def test_the_generator_reports_the_limits_of_its_model() -> None:
     gen, _ = generator(window=4096, max_new=128)
     assert gen.limits() == ModelLimits(4096, 128)
+
+
+# ------------------------------------------------------------------ accounting on failure
+
+
+def test_a_failure_reports_the_attempts_and_the_tokens_that_were_spent() -> None:
+    gen, _ = generator(Reply(""), Reply("the the the the the the the the the the the the the"))
+    with pytest.raises(RagError) as info:
+        answer(gen)
+    context = info.value.context
+    assert context["llm_attempts"] == 2
+    assert isinstance(context["prompt_tokens"], int) and context["prompt_tokens"] > 0
+    assert isinstance(context["completion_tokens"], int) and context["completion_tokens"] > 0
+
+
+def test_a_provider_failure_on_the_first_call_still_counts_the_attempt() -> None:
+    down = RagError(ErrorCode.E_RATE_LIMITED, "slow down")
+    gen, _ = generator(Fail(down))
+    with pytest.raises(RagError) as info:
+        answer(gen)
+    assert info.value.code is ErrorCode.E_RATE_LIMITED
+    assert info.value.context["llm_attempts"] == 1 and info.value.context["prompt_tokens"] == 0
+
+
+def test_a_provider_failure_on_the_retry_keeps_what_the_first_attempt_cost() -> None:
+    gen, _ = generator(Reply(""), Fail(RagError(ErrorCode.E_RATE_LIMITED, "slow down")))
+    with pytest.raises(RagError) as info:
+        answer(gen)
+    assert info.value.context["llm_attempts"] == 2
+    spent = info.value.context["prompt_tokens"]
+    assert isinstance(spent, int) and spent > 0

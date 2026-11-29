@@ -53,6 +53,7 @@ class RerankStage:
 
     def close(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self.release()  # the end of use returns the model's memory too
 
     def release(self) -> None:
         """Free the reranker's model if it can be freed (the stage then no longer reranks)."""

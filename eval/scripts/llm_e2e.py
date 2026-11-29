@@ -14,8 +14,19 @@ that the owner agreed to use this provider. A run sends about 30 chat requests, 
 its hidden thought against it, so a small value ends in empty replies); the report gives the token
 totals and one diagnostic line per question so the cost and any failure can be read off.
 
-The whole online part runs in **one** event loop, and the report is written even when a stage or
-the shutdown fails: the failure is recorded in it, and the exit code is non-zero.
+The whole online part runs in **one** event loop. The report (``--output``, by default
+``eval_runs/llm_e2e_report.json``) is rewritten atomically after every case and every question, so a
+stop of any kind (an exception, a signal, the memory watchdog) leaves everything finished so far on
+disk, with the stopped case marked ``INTERRUPTED``. Cases end as ``PASS``, ``FAIL`` (the product did
+the wrong thing), ``BLOCKED`` (a provider rate limit or a refused resource gate stopped the case: it
+could not be judged, which is not a pass) or ``INTERRUPTED``. Resident memory, free memory, swap,
+descriptors and threads are recorded at every stage.
+
+Rate limits are the owner's: ``--tokens-per-minute`` / ``--requests-per-minute`` /
+``--min-interval-s`` space the requests (the cost of one is reserved as the prompt plus
+``--max-new-tokens``, conservatively, and settled with the real usage); the product itself waits out
+a 429 (``Retry-After``) within ``--max-retry-wait-s`` and ``--max-retries``. After
+``--stop-after-blocked`` rate-limited questions in a row the remaining ones are not asked.
 
 A hosted provider says nothing about a local model server: this checks the OpenAI-compatible
 adapter and the pipeline, **not** Ollama.
@@ -32,44 +43,68 @@ import argparse
 import asyncio
 import json
 import os
+import re
+import signal
 import sys
 import tempfile
 import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import resource_guard
+from e2e_report import DurableReport, Outcome, redact
+from pacing import Pacer
 from retrieval_eval import ROOT, write_config
 
 from rag_engine.cli.main import main as rag
 from rag_engine.container import DefaultContainer
-from rag_engine.domain import AskStatus, RetrievalQuery
+from rag_engine.domain import AskStatus, ErrorCode, RetrievalQuery
 from rag_engine.evaluation.dataset import load_dataset
 from rag_engine.evaluation.judge import LexicalJudge
-from rag_engine.evaluation.llm_run import Asker, evaluate_answers, summarize_records
+from rag_engine.evaluation.llm_run import AnswerRecord, evaluate_answers, summarize_records
 from rag_engine.pipeline import PipelineAnswer
 
 PUBLIC = ROOT / "eval" / "corpus"
 ANSWERABLE, UNANSWERABLE = 8, 6
+BLOCKING = {ErrorCode.E_RATE_LIMITED.value, ErrorCode.E_RESOURCE_GATE.value}
+"""Error codes that say the case could not be judged (a limit outside the product), not that the
+product failed."""
+_MARKER_FORMS = {
+    "strict": re.compile(r"\[E[1-9][0-9]*\]"),
+    "list_in_brackets": re.compile(r"\[E[1-9][0-9]*\s*[,;]\s*E[1-9]"),
+    "spaced": re.compile(r"\[E\s+[1-9]"),
+    "fullwidth": re.compile(r"[\u3010\uff3b]\s*E[1-9]"),
+    "parenthesis": re.compile(r"\(E[1-9][0-9]*\)"),
+    "bare": re.compile(r"(?<![\[\w])E[1-9][0-9]*(?![\]\w])"),
+}
 
 
 @dataclass
-class Check:
-    name: str
-    passed: bool
-    detail: str = ""
+class Run:
+    """What the stages of one run share."""
 
+    args: argparse.Namespace
+    report: DurableReport
+    pacer: Pacer
+    tracker: resource_guard.Tracker
+    secret: str
+    prompt_estimate: int
+    blocked_streak: int = 0
+    tokens_spent: int = 0
+    requests: int = 0
+    answers: list[PipelineAnswer] = field(default_factory=list)
 
-@dataclass
-class Report:
-    checks: list[Check] = field(default_factory=list)
-    numbers: dict[str, Any] = field(default_factory=dict)
-    questions: list[dict[str, Any]] = field(default_factory=list)
-    failure: dict[str, str] | None = None
+    @property
+    def stopped(self) -> bool:
+        return bool(self.blocked_streak >= self.args.stop_after_blocked)
 
-    def add(self, name: str, passed: bool, detail: str = "") -> None:
-        self.checks.append(Check(name, passed, detail))
+    def sample(self, stage: str) -> None:
+        self.report.sample({**resource_guard.snapshot(stage), **self.tracker.take()})
+
+    def estimate(self) -> int:
+        return int(self.prompt_estimate + self.args.max_new_tokens)
 
 
 def llm_section(
@@ -80,12 +115,27 @@ def llm_section(
     timeout: float,
     retries: int,
     max_new_tokens: int,
+    max_wait: float = 30.0,
 ) -> str:
     return (
         '[llm]\nenabled = true\nprovider = "openai_compat"\n'
         f'model = "{model}"\nbase_url = "{base_url}"\napi_key_env = "{key_env}"\n'
-        f"context_window = {window}\nmax_new_tokens = {max_new_tokens}\nrequest_timeout_s = {timeout}\n"
-        f"max_retries = {retries}\n"
+        f"context_window = {window}\nmax_new_tokens = {max_new_tokens}\n"
+        f"request_timeout_s = {timeout}\nmax_retries = {retries}\nmax_retry_wait_s = {max_wait}\n"
+    )
+
+
+def llm_for(args: argparse.Namespace, *, base_url: str | None = None, model: str | None = None,
+            timeout: float = 120.0, retries: int | None = None) -> str:  # fmt: skip
+    return llm_section(
+        base_url or args.base_url,
+        model or args.model,
+        args.api_key_env,
+        args.context_window,
+        timeout,
+        args.max_retries if retries is None else retries,
+        args.max_new_tokens,
+        args.max_retry_wait_s,
     )
 
 
@@ -101,23 +151,16 @@ def settle(answer: PipelineAnswer) -> str:
     return answer.status.value + (f":{answer.error.code.value}" if answer.error else "")
 
 
-class Recording:
-    """Wraps a pipeline and keeps what each answer reports, one line per question."""
-
-    def __init__(self, pipeline: Asker) -> None:
-        self._pipeline = pipeline
-        self.answers: list[PipelineAnswer] = []
-
-    async def ask(self, query: RetrievalQuery) -> PipelineAnswer:
-        answer = await self._pipeline.ask(query)
-        self.answers.append(answer)
-        return answer
+def marker_forms(text: str) -> dict[str, int]:
+    """Which ways of writing a citation a reply used: what a rejected reply looked like."""
+    return {name: len(rx.findall(text)) for name, rx in _MARKER_FORMS.items() if rx.search(text)}
 
 
 def diagnostic(question_id: str, answer: PipelineAnswer) -> dict[str, Any]:
-    """What a failed or odd answer needs to be understood: nothing of the text, no secret."""
+    """What a failed or odd answer needs to be understood. The text of a rejected reply is kept
+    (a short excerpt: the corpus is public synthetic text); no header and no key is ever here."""
     d = answer.diagnostics
-    return {
+    line: dict[str, Any] = {
         "question": question_id,
         "status": answer.status.value,
         "error_code": None if answer.error is None else answer.error.code.value,
@@ -133,64 +176,173 @@ def diagnostic(question_id: str, answer: PipelineAnswer) -> dict[str, Any]:
         "stage_ms": dict(d.stage_ms),
         "answer_chars": len(answer.text),
     }
+    if answer.raw_text:
+        line["rejected_excerpt"] = " ".join(answer.raw_text.split())[:300]
+        line["marker_forms"] = marker_forms(answer.raw_text)
+    return line
 
 
-async def healthy(services: Any, text: str) -> bool:
-    return (await services.pipeline.ask(query_of(services, text))).status is not AskStatus.ERROR
+def question_outcome(answer: PipelineAnswer, answerable: bool) -> tuple[Outcome, str]:
+    if answer.error is not None and answer.error.code.value in BLOCKING:
+        return Outcome.BLOCKED, f"stopped by {answer.error.code.value}"
+    if answerable:
+        ok = answer.status is AskStatus.ANSWERED
+        return (Outcome.PASS if ok else Outcome.FAIL), settle(answer)
+    ok = answer.status in (AskStatus.INSUFFICIENT_EVIDENCE, AskStatus.UNVERIFIED)
+    return (Outcome.PASS if ok else Outcome.FAIL), settle(answer)
 
 
-async def pipeline_checks(
-    services: Any, report: Report, answerable: list[Any], unanswerable: list[Any]
-) -> None:
-    pipeline = services.pipeline
+class Recording:
+    """Wraps a pipeline: paces each request, keeps what each answer reports, saves as it goes."""
+
+    def __init__(self, pipeline: Any, run: Run) -> None:
+        self._pipeline = pipeline
+        self._run = run
+
+    async def ask(self, query: RetrievalQuery) -> PipelineAnswer:
+        run = self._run
+        reservation = await run.pacer.reserve(run.estimate())
+        run.requests += 1
+        try:
+            answer: PipelineAnswer = await self._pipeline.ask(query)
+        except BaseException:
+            reservation.settle(
+                run.estimate() // 2
+            )  # cancelled or broken: cost unknown, assume half
+            raise
+        usage = answer.diagnostics.usage
+        spent = 0 if usage is None else usage.prompt_tokens + usage.completion_tokens
+        reservation.settle(spent if answer.diagnostics.llm_called else 0)
+        run.tokens_spent += spent
+        if usage is not None and usage.prompt_tokens:
+            run.prompt_estimate = max(run.prompt_estimate, usage.prompt_tokens)
+        blocked = answer.error is not None and answer.error.code is ErrorCode.E_RATE_LIMITED
+        run.blocked_streak = run.blocked_streak + 1 if blocked else 0
+        run.answers.append(answer)
+        return answer
+
+
+async def ask_questions(
+    run: Run, services: Any, answerable: list[Any], unanswerable: list[Any]
+) -> tuple[list[AnswerRecord], int]:
+    """Every question one by one: paced, saved, and abandoned once the provider keeps refusing."""
     judge = LexicalJudge()
-    asked = [*answerable, *unanswerable]
-    recording = Recording(pipeline)
-    try:
-        records = await evaluate_answers(
-            recording, asked, judge, lambda q: query_of(services, q.question)
+    recording = Recording(services.pipeline, run)
+    records: list[AnswerRecord] = []
+    not_asked = 0
+    for question in [*answerable, *unanswerable]:
+        case = f"question {question.id}"
+        if run.stopped:
+            not_asked += 1
+            run.report.question(
+                {"question": question.id, "outcome": Outcome.BLOCKED.value,
+                 "detail": "not asked: the provider kept rate limiting"}
+            )  # fmt: skip
+            continue
+        run.report.begin(case)
+        run.sample(f"before {case}")
+        record = (
+            await evaluate_answers(
+                recording, [question], judge, lambda q: query_of(services, q.question)
+            )
+        )[0]
+        records.append(record)
+        answer = run.answers[-1]
+        outcome, detail = question_outcome(answer, question.answerable)
+        run.report.question(
+            {**diagnostic(question.id, answer), "outcome": outcome.value, "detail": detail}
         )
-    finally:  # a stage that dies half-way still leaves the lines of the questions it got through
-        report.questions.extend(
-            diagnostic(q.id, a) for q, a in zip(asked, recording.answers, strict=False)
+        run.report.done()
+        run.sample(f"after {case}")
+    return records, not_asked
+
+
+def conclude_questions(
+    run: Run, records: list[AnswerRecord], answerable: list[Any], unanswerable: list[Any],
+    not_asked: int,
+) -> None:  # fmt: skip
+    report = run.report
+    judge = LexicalJudge()
+    if records:
+        report.numbers["quality_exploratory"] = asdict(
+            summarize_records(records, judge_id=judge.judge_id)
         )
-    summary = summarize_records(records, judge_id=judge.judge_id)
-    report.numbers["quality_exploratory"] = asdict(summary)
-    statuses = {r.question_id: r.status for r in records}
-    ok = [statuses[q.id] for q in answerable]
+    by_id = {r.question_id: r for r in records}
+    blocked = not_asked + sum(r.error_code in BLOCKING for r in records)
+    wanted = len(answerable) + len(unanswerable)
+    ok = [by_id[q.id].status for q in answerable if q.id in by_id]
+    answered = sum(s is AskStatus.ANSWERED for s in ok)
+    only = Outcome.BLOCKED if blocked else None
     report.add(
         "generation and citation validation",
-        sum(s is AskStatus.ANSWERED for s in ok) >= max(1, len(ok) // 2),
-        f"{sum(s is AskStatus.ANSWERED for s in ok)} of {len(ok)} answerable questions answered with valid citations",
+        only or (Outcome.PASS if answered >= max(1, len(ok) // 2) else Outcome.FAIL),
+        f"{answered} of {len(ok)} answerable questions answered with valid citations"
+        + (f"; {blocked} of {wanted} questions blocked by a limit, not judged" if blocked else ""),
     )
-    errors = [s for s in statuses.values() if s is AskStatus.ERROR]
-    report.add("no provider error in the normal run", not errors, f"{len(errors)} errors")
-    refused = [statuses[q.id] for q in unanswerable]
+    errors = [r for r in records if r.status is AskStatus.ERROR and r.error_code not in BLOCKING]
+    codes = sorted({r.error_code or "?" for r in errors})
+    report.add(
+        "no provider error in the normal run",
+        (Outcome.PASS if not errors else Outcome.FAIL) if not blocked else Outcome.BLOCKED,
+        f"{len(errors)} errors {codes}" + (f"; {blocked} blocked" if blocked else ""),
+    )
+    refused = [by_id[q.id].status for q in unanswerable if q.id in by_id]
     settled = sum(s in (AskStatus.INSUFFICIENT_EVIDENCE, AskStatus.UNVERIFIED) for s in refused)
     report.add(
         "insufficient evidence is reported, not invented",
-        settled == len(refused),
+        Outcome.BLOCKED if blocked else (Outcome.PASS if settled == len(refused) else Outcome.FAIL),
         f"{settled} of {len(refused)} unanswerable questions ended as insufficient evidence or "
         "unverified (an 'answered' here is a finding to read, see the numbers)",
     )
 
-    # streaming: verified text arrives once, the final event is authoritative
-    first = answerable[0]
+
+async def paced_final(
+    run: Run, services: Any, text: str, *, verified_only: bool
+) -> tuple[list[str], PipelineAnswer | None]:
+    reservation = await run.pacer.reserve(run.estimate())
+    run.requests += 1
     kinds: list[str] = []
     final: PipelineAnswer | None = None
-    async for event in pipeline.stream(query_of(services, first.question), verified_only=True):
+    async for event in services.pipeline.stream(
+        query_of(services, text), verified_only=verified_only
+    ):
         kinds.append(type(event).__name__)
         if type(event).__name__ == "FinalEvent":
             final = event.answer
-    report.add(
-        "streaming ends with one authoritative final event",
-        final is not None and kinds.count("FinalEvent") == 1 and kinds[-1] == "FinalEvent",
-        " > ".join(dict.fromkeys(kinds)),
-    )
+    usage = None if final is None else final.diagnostics.usage
+    reservation.settle(0 if usage is None else usage.prompt_tokens + usage.completion_tokens)
+    return kinds, final
+
+
+async def stream_and_cancel(run: Run, services: Any, text: str) -> None:
+    report = run.report
+    if run.stopped:
+        for name in (
+            "streaming ends with one authoritative final event",
+            "cancellation releases the request and the pipeline still answers",
+        ):
+            report.add(name, Outcome.BLOCKED, "not run: the provider kept rate limiting")
+        return
+    # streaming: verified text arrives once, the final event is authoritative
+    name = "streaming ends with one authoritative final event"
+    report.begin(name)
+    kinds, final = await paced_final(run, services, text, verified_only=True)
+    if final is not None and final.error is not None and final.error.code.value in BLOCKING:
+        outcome = Outcome.BLOCKED
+    else:
+        good = final is not None and kinds.count("FinalEvent") == 1 and kinds[-1] == "FinalEvent"
+        outcome = Outcome.PASS if good else Outcome.FAIL
+    report.add(name, outcome, " > ".join(dict.fromkeys(kinds)))
+    run.sample(f"after {name}")
 
     # cancellation: stop reading after the first live event; the slot must come back
+    name = "cancellation releases the request and the pipeline still answers"
+    report.begin(name)
+    reservation = await run.pacer.reserve(run.estimate())
+    run.requests += 1
+
     async def read_one() -> None:
-        async for _ in pipeline.stream(query_of(services, first.question), verified_only=False):
+        async for _ in services.pipeline.stream(query_of(services, text), verified_only=False):
             await asyncio.sleep(3600)
 
     task = asyncio.create_task(read_one())
@@ -201,74 +353,100 @@ async def pipeline_checks(
         cancelled = False
     except asyncio.CancelledError:
         cancelled = True
-    again = await asyncio.wait_for(healthy(services, first.question), timeout=120)
+    reservation.settle(run.estimate() // 2)
+    again_wait = await run.pacer.reserve(run.estimate())
+    run.requests += 1
+    answer = await asyncio.wait_for(services.pipeline.ask(query_of(services, text)), timeout=300)
+    usage = answer.diagnostics.usage
+    again_wait.settle(0 if usage is None else usage.prompt_tokens + usage.completion_tokens)
+    blocked = answer.error is not None and answer.error.code.value in BLOCKING
+    healthy = answer.status is not AskStatus.ERROR
     report.add(
-        "cancellation releases the request and the pipeline still answers", cancelled and again
+        name,
+        Outcome.BLOCKED
+        if blocked and cancelled
+        else (Outcome.PASS if cancelled and healthy else Outcome.FAIL),
+        f"cancelled={cancelled}, next request {settle(answer)}",
     )
+    run.sample(f"after {name}")
 
 
-async def error_checks(
-    container: DefaultContainer,
-    report: Report,
-    workspace: Path,
-    db: Path,
-    args: argparse.Namespace,
-    question: str,
-    secret: str,
-) -> None:
-    variants: list[tuple[str, dict[str, str], str, str, float, int]] = [
-        (
-            "a wrong key",
-            {args.api_key_env: "wrong-" + secret[:2]},
-            args.base_url,
-            args.model,
-            60.0,
-            0,
-        ),
-        ("an unknown model", {}, args.base_url, "no-such-model-" + args.model, 60.0, 0),
-        ("an unreachable server", {}, "http://127.0.0.1:9/v1", args.model, 5.0, 0),
-    ]
-    seen: list[str] = []
-    for label, env, base_url, model, timeout, retries in variants:
-        config = workspace / "rag-error.toml"
-        write_config(config, args.embed_dir.resolve(), 'mode = "dense"')
-        config.write_text(
-            config.read_text()
-            + llm_section(
-                base_url,
-                model,
-                args.api_key_env,
-                args.context_window,
-                timeout,
-                retries,
-                args.max_new_tokens,
-            ),
-            encoding="utf-8",
-        )
-        previous = {k: os.environ.get(k) for k in env}
-        os.environ.update(env)
-        try:
-            with container.ask(config, db) as services:
-                answer = await services.pipeline.ask(query_of(services, question))
-        finally:
-            for key, value in previous.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
-        text = json.dumps(
-            {
-                "status": answer.status.value,
-                "error": None if answer.error is None else answer.error.message,
-            }
-        )
-        seen.append(text)
+async def main_checks(
+    run: Run, container: DefaultContainer, config: Path, db: Path,
+    answerable: list[Any], unanswerable: list[Any],
+) -> None:  # fmt: skip
+    """The checks that need a working pipeline; its services live and die inside this function, so
+    their models and connections are released before the next stage loads its own."""
+    report = run.report
+    with container.ask(config, db) as services:
+        report.begin("retrieval returns evidence")
+        outcome = await services.search.retrieval.search(query_of(services, answerable[0].question))
+        found = {h.chunk_ref.document_id for h in outcome.result.hits}
         report.add(
-            f"{label} is a clean error",
-            answer.status is AskStatus.ERROR and answer.error is not None and secret not in text,
-            settle(answer),
+            "retrieval returns evidence", bool(outcome.result.hits), f"{len(found)} documents"
         )
-    report.add("the key appears in no error text", not any(secret in text for text in seen))
+        run.sample("after retrieval")
+        records, not_asked = await ask_questions(run, services, answerable, unanswerable)
+        conclude_questions(run, records, answerable, unanswerable, not_asked)
+        await stream_and_cancel(run, services, answerable[0].question)
+
+
+async def error_variant(
+    run: Run, container: DefaultContainer, work: Path, db: Path,
+    label: str, env: dict[str, str], base_url: str, model: str, timeout: float, question: str,
+) -> str:  # fmt: skip
+    args = run.args
+    config = work / "rag-error.toml"
+    write_config(config, args.embed_dir.resolve(), 'mode = "dense"')
+    config.write_text(
+        config.read_text()
+        + llm_for(args, base_url=base_url, model=model, timeout=timeout, retries=0),
+        encoding="utf-8",
+    )
+    previous = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    try:
+        with container.ask(config, db) as services:
+            answer = await services.pipeline.ask(query_of(services, question))
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    text = json.dumps(
+        {
+            "status": answer.status.value,
+            "error": None if answer.error is None else answer.error.message,
+        }
+    )
+    name = f"{label} is a clean error"
+    run.report.add(
+        name,
+        answer.status is AskStatus.ERROR and answer.error is not None and run.secret not in text,
+        settle(answer),
+    )
+    run.sample(f"after {name}")
+    return text
+
+
+async def error_checks(run: Run, container: DefaultContainer, work: Path, db: Path,
+                       question: str) -> None:  # fmt: skip
+    args = run.args
+    variants: list[tuple[str, dict[str, str], str, str, float]] = [
+        ("a wrong key", {args.api_key_env: "wrong-key-for-the-check"}, args.base_url, args.model, 60.0),
+        ("an unknown model", {}, args.base_url, "no-such-model-" + args.model, 60.0),
+        ("an unreachable server", {}, "http://127.0.0.1:9/v1", args.model, 5.0),
+    ]  # fmt: skip
+    seen = []
+    for label, env, base_url, model, timeout in variants:
+        run.report.begin(f"{label} is a clean error")
+        seen.append(
+            await error_variant(
+                run, container, work, db, label, env, base_url, model, timeout, question
+            )
+        )
+    run.report.add("the key appears in no error text", not any(run.secret in text for text in seen))
 
 
 def parse(argv: list[str] | None) -> argparse.Namespace:
@@ -285,46 +463,48 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         default=1024,
         help="cap per answer; a reasoning model spends it on hidden thought first",
     )
+    parser.add_argument("--max-retries", type=int, default=2, help="retries per model call")
+    parser.add_argument(
+        "--max-retry-wait-s",
+        type=float,
+        default=90.0,
+        help="longest single wait for a rate limit; a longer Retry-After ends the call at once",
+    )
+    parser.add_argument("--tokens-per-minute", type=float, default=None)
+    parser.add_argument("--requests-per-minute", type=float, default=None)
+    parser.add_argument("--min-interval-s", type=float, default=0.0)
+    parser.add_argument(
+        "--prompt-tokens-estimate",
+        type=int,
+        default=3000,
+        help="prompt size assumed until the first answer reports a real one",
+    )
+    parser.add_argument(
+        "--stop-after-blocked",
+        type=int,
+        default=3,
+        help="rate-limited questions in a row after which no more are asked",
+    )
     parser.add_argument("--corpus", type=Path, default=PUBLIC / "mini_v1")
     parser.add_argument(
         "--dataset", type=Path, default=ROOT / "eval/datasets/retrieval_mini_v2.json"
     )
-    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--output", type=Path, default=ROOT / "eval_runs" / "llm_e2e_report.json")
     parser.add_argument(
         "--skip-memory-gate", action="store_true", help="for tests with a mocked embedder"
     )
     return parser.parse_args(argv)
 
 
-async def online(
-    container: DefaultContainer,
-    report: Report,
-    work: Path,
-    config: Path,
-    db: Path,
-    args: argparse.Namespace,
-    secret: str,
-    answerable: list[Any],
-    unanswerable: list[Any],
-) -> None:
-    """Everything that talks to the model, in the one event loop of the run."""
-    with container.ask(config, db) as services:
-        outcome = await services.search.retrieval.search(query_of(services, answerable[0].question))
-        found = {h.chunk_ref.document_id for h in outcome.result.hits}
-        report.add(
-            "retrieval returns evidence", bool(outcome.result.hits), f"{len(found)} documents"
-        )
-        await pipeline_checks(services, report, answerable, unanswerable)
-    await error_checks(container, report, work, db, args, answerable[0].question, secret)
+def arm_watchdog(report: DurableReport) -> None:
+    """Stop the process if free memory runs out, but write the report first."""
+    resource_guard.watchdog(
+        on_trip=lambda: report.interrupt("memory watchdog: free memory fell below 0.45 GiB")
+    )
 
 
-def run(
-    args: argparse.Namespace,
-    container: DefaultContainer,
-    report: Report,
-    corpus: Path,
-    secret: str,
-) -> None:
+def run_checks(run: Run, container: DefaultContainer, corpus: Path) -> None:
+    args, report = run.args, run.report
     dataset = load_dataset(args.dataset)
     answerable = [q for q in dataset.questions if q.answerable][:ANSWERABLE]
     unanswerable = [q for q in dataset.questions if not q.answerable][:UNANSWERABLE]
@@ -332,53 +512,27 @@ def run(
         work = Path(folder)
         config, db = work / "rag.toml", work / "rag.db"
         write_config(config, args.embed_dir.resolve(), 'mode = "dense"')
-        config.write_text(
-            config.read_text()
-            + llm_section(
-                args.base_url,
-                args.model,
-                args.api_key_env,
-                args.context_window,
-                120.0,
-                2,
-                args.max_new_tokens,
-            ),
-            encoding="utf-8",
-        )
+        config.write_text(config.read_text() + llm_for(args), encoding="utf-8")
         prefix = ["--config", str(config), "--db", str(db)]
         ingest = [["source", "add", "corpus", str(corpus)], ["ingest", "corpus", "--json"]]
-        report.add(
-            "ingestion", all(rag([*prefix, *step], container=container) == 0 for step in ingest)
-        )
-        asyncio.run(
-            online(container, report, work, config, db, args, secret, answerable, unanswerable)
-        )
-
-
-def write_report(report: Report, args: argparse.Namespace, corpus: Path, secret: str) -> bool:
-    """Write and print the report; the key is checked for and removed from the text first."""
-    result = {
-        "provider_base_url": args.base_url,
-        "model": args.model,
-        "max_new_tokens": args.max_new_tokens,
-        "corpus": str(corpus.relative_to(ROOT)),
-        "all_passed": report.failure is None and all(c.passed for c in report.checks),
-        "failure": report.failure,
-        "checks": [asdict(c) for c in report.checks],
-        "numbers": report.numbers,
-        "questions": report.questions,
-        "note": "a hosted provider does not show that a local Ollama server works",
-    }
-    text = json.dumps(result, indent=2, ensure_ascii=False)
-    if secret in text:  # never expected; if it ever happens the run must not pass
-        text = text.replace(secret, "[redacted]")
-        result["all_passed"] = False
-        text = text.replace('"all_passed": true', '"all_passed": false')
-    if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(text + "\n", encoding="utf-8")
-    print(text)
-    return bool(result["all_passed"])
+        run.sample("start")
+        report.begin("ingestion")
+        ingested = all(rag([*prefix, *step], container=container) == 0 for step in ingest)
+        report.add("ingestion", ingested)
+        run.sample("after ingestion")
+        if not ingested:
+            for name in (
+                "retrieval returns evidence",
+                "generation and citation validation",
+                "no provider error in the normal run",
+                "insufficient evidence is reported, not invented",
+                "streaming ends with one authoritative final event",
+                "cancellation releases the request and the pipeline still answers",
+            ):
+                report.add(name, Outcome.BLOCKED, "not run: ingestion failed")
+            return
+        asyncio.run(main_checks(run, container, config, db, answerable, unanswerable))
+        asyncio.run(error_checks(run, container, work, db, answerable[0].question))
 
 
 def main(argv: list[str] | None = None, *, container: DefaultContainer | None = None) -> int:
@@ -402,23 +556,62 @@ def main(argv: list[str] | None = None, *, container: DefaultContainer | None = 
         return 3
     if not args.skip_memory_gate:
         resource_guard.require(1.2, what="the embedding model")
-        resource_guard.watchdog()
 
-    report = Report()
+    report = DurableReport(
+        args.output,
+        {
+            "provider_base_url": args.base_url,
+            "model": args.model,
+            "max_new_tokens": args.max_new_tokens,
+            "corpus": str(corpus.relative_to(ROOT)),
+            "pacing": {
+                "tokens_per_minute": args.tokens_per_minute,
+                "requests_per_minute": args.requests_per_minute,
+                "min_interval_s": args.min_interval_s,
+                "max_retries": args.max_retries,
+                "max_retry_wait_s": args.max_retry_wait_s,
+            },
+            "note": "a hosted provider does not show that a local Ollama server works",
+        },
+        secret,
+    )
+    tracker = resource_guard.Tracker()
+    tracker.start()
+    if not args.skip_memory_gate:
+        arm_watchdog(report)
+    pacer = Pacer(
+        requests_per_minute=args.requests_per_minute,
+        tokens_per_minute=args.tokens_per_minute,
+        min_interval_s=args.min_interval_s,
+    )
+    run = Run(args, report, pacer, tracker, secret, args.prompt_tokens_estimate)
+
+    def on_term(signum: int, _frame: FrameType | None) -> None:
+        raise KeyboardInterrupt(f"signal {signum}")
+
+    previous = signal.signal(signal.SIGTERM, on_term)
+    code = 1
     try:
-        run(args, container or DefaultContainer(), report, corpus, secret)
+        run_checks(run, container or DefaultContainer(), corpus)
+    except KeyboardInterrupt as stop:
+        report.interrupt(f"interrupted: {stop or 'keyboard'}")
+        code = 130
     except Exception as exc:
         # the failure is the result: it is written down, shown, and the run does not pass
-        trace = traceback.format_exc().replace(secret, "[redacted]")
-        print(trace, file=sys.stderr)
-        report.failure = {
-            "type": type(exc).__name__,
-            "message": str(exc).replace(secret, "[redacted]"),
-        }
-        report.add("the run finished without an exception", False, report.failure["type"])
+        print(redact(traceback.format_exc(), secret), file=sys.stderr)
+        report.fail_run(type(exc).__name__, str(exc))
+        report.add("the run finished without an exception", False, type(exc).__name__)
     finally:
-        passed = write_report(report, args, corpus, secret)
-    return 0 if passed else 1
+        signal.signal(signal.SIGTERM, previous)
+        report.numbers["pacing_waited_s"] = round(pacer.waited_s, 2)
+        report.numbers["provider_requests_started"] = run.requests
+        report.numbers["tokens_spent"] = run.tokens_spent
+        report.finish()
+        run.sample("end")
+    print(report.text())
+    if code == 130:
+        return code
+    return 0 if report.passed else 1
 
 
 if __name__ == "__main__":
