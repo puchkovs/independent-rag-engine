@@ -69,13 +69,39 @@ connection outlived the loop that had opened it. Both are fixed and covered by r
 local HTTP server); the first `E_DEGENERATE_ANSWER` was a reasoning model spending its whole 256-token
 allowance on hidden thought, handled by a larger allowance on the retry. The run has to be repeated.
 
+Second real run (commit aa2c900, same model, `--max-new-tokens 1024`; figures as reported by the owner, the
+report file was not produced): 18 of 18 documents indexed, repeated retrieval works, no `E_RESOURCE_GATE`,
+answers with citations and `insufficient_evidence` obtained; also `E_DEGENERATE_ANSWER`,
+`E_CITATION_INVALID` and many `E_RATE_LIMITED` that the retries did not survive; the memory watchdog stopped
+the process at the end, before any report was written; some error answers said `llm_called=false` although
+the provider had been called. What was done about each, and what is still unknown:
+
+| Finding | Cause found | Change | Still unknown |
+|---|---|---|---|
+| `E_RATE_LIMITED` beyond the retries | fixed 0.5 s / 1 s backoff, the provider's `Retry-After` ignored; the free plan of `openai/gpt-oss-20b` allows 30 requests and 8K tokens a minute (Groq documentation, read 2026-11-29; the owner's own limits page governs) while a prompt is about 1.3K tokens (offline measurement with the heuristic counter) plus the 1024 allowance | `Retry-After` / reset headers honoured as a floor with jitter, capped by `max_retry_wait_s` and the deadline; the script paces by tokens and requests per minute and stops asking after 3 rate-limited questions in a row | whether Groq counts the requested `max_tokens` against the limit before the answer is produced; the pacer assumes it does |
+| `llm_called=false` on errors | the failure path built its diagnostics without the generator's counters | attempts, tokens and one note per attempt travel with the error | none |
+| watchdog stop, no report | the script wrote one file at the very end; its three error cases each opened a scope that left the ONNX session resident | the report is rewritten after every case and by the watchdog itself; closing a scope releases the model; resource samples per stage | the real-model memory curve was **not measured**: this machine had 1.4 GiB available, the gate (2.2 GiB) refused, and nothing was loosened |
+| `E_DEGENERATE_ANSWER` | not determinable without the replies (the report did not exist); known contributors: hidden reasoning spending the allowance (handled), terse answers under `min_answer_chars` | each failure now records, per attempt, the finish reason, reply length and output tokens, and, for an unverified reply, its excerpt | which of the causes dominates on GPT-OSS |
+| `E_CITATION_INVALID` | not determinable; the validator accepts only `[E<n>]` | the report classifies the form a rejected reply used (`[E1, E2]`, full-width brackets, `(E1)`, bare `E1`); validation is **unchanged** | whether GPT-OSS cites in another form |
+
+Next run (paced; put the owner's own limits in `--tokens-per-minute` / `--requests-per-minute`; the values
+below stay under the free plan's 8K tokens and 30 requests a minute):
+
 ```bash
 export GROQ_API_KEY=...        # supplied by the owner; read from the environment only
 uv run python eval/scripts/llm_e2e.py --approved \
     --embed-dir data/models/multilingual-e5-small/<revision> \
-    --base-url https://api.groq.com/openai/v1 --model <model> --api-key-env GROQ_API_KEY \
-    --output eval_runs/llm_e2e_groq.json
+    --base-url https://api.groq.com/openai/v1 --model openai/gpt-oss-20b --api-key-env GROQ_API_KEY \
+    --max-new-tokens 1024 --tokens-per-minute 6000 --requests-per-minute 20 --min-interval-s 3 \
+    --max-retries 2 --max-retry-wait-s 90 --stop-after-blocked 3 \
+    --output eval_runs/llm_e2e_groq_round3.json
 ```
+
+The report is rewritten after every case and question and holds RSS, free memory, swap, descriptors and threads
+for every stage. Each case ends `PASS`, `FAIL` (the product was wrong), `BLOCKED` (a provider limit or a
+refused resource gate stopped it: not judged, not a pass) or `INTERRUPTED` (the run was stopped during it);
+the run passes only if it finished and every case passed. A run limited by the provider therefore ends with
+`BLOCKED` cases and exit code 1: it reports what could not be judged instead of passing or failing it.
 
 Rules the script enforces: it refuses to start without `--approved` (the owner agreed to use this
 provider and its cost), refuses any corpus outside `eval/corpus` (public synthetic text only, nothing

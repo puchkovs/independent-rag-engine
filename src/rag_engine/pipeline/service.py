@@ -48,6 +48,7 @@ from rag_engine.generation.generator import (
     GeneratedAnswer,
     RetractEvent,
 )
+from rag_engine.generation.resilience import deadline_scope
 from rag_engine.generation.streams import closing
 from rag_engine.observability import get_logger, request_scope
 from rag_engine.pipeline.budget import StageShares, TimeBudget
@@ -62,6 +63,20 @@ from rag_engine.retrieval.sufficiency import (
 )
 
 _log = get_logger("rag_engine.pipeline")
+
+
+def _notes(value: object) -> tuple[str, ...]:
+    """How each generation attempt ended, as the generator put it in the error's context."""
+    if isinstance(value, tuple | list):
+        return tuple(item for item in value if isinstance(item, str))
+    return ()
+
+
+def _count(value: object) -> int:
+    """A whole count out of an error's context (``0`` when it is absent or not a count)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
 _MIN_ANSWER_CHARS = 2
 
 
@@ -214,7 +229,8 @@ class RagPipeline:
         began = budget.now_ns()
         try:
             async with asyncio.timeout(timeout):
-                return await self._generator.answer(query.request_id, query.text, ready.context)
+                with deadline_scope(time.monotonic() + timeout):
+                    return await self._generator.answer(query.request_id, query.text, ready.context)
         except TimeoutError:
             raise budget.timeout("generation") from None
         finally:
@@ -270,9 +286,10 @@ class RagPipeline:
                 raise budget.timeout("generation")
             while True:
                 try:
-                    event = await asyncio.wait_for(
-                        stream.__anext__(), timeout=max(0.001, deadline - time.monotonic())
-                    )
+                    with deadline_scope(deadline):  # the task wait_for starts copies this context
+                        event = await asyncio.wait_for(
+                            stream.__anext__(), timeout=max(0.001, deadline - time.monotonic())
+                        )
                 except StopAsyncIteration:
                     break
                 except TimeoutError:
@@ -480,13 +497,27 @@ class RagPipeline:
         _log.error("pipeline.failed", stage=stage, error_code=error.code.value)
         known = ready.outcome if ready else outcome
         context = ready.context if ready else None
+        attempts = _count(error.context.get("llm_attempts"))
+        spent = (
+            _count(error.context.get("prompt_tokens")),
+            _count(error.context.get("completion_tokens")),
+        )
         return PipelineAnswer(
             query.request_id,
             AskStatus.ERROR,
             "",
             (),
             context.evidence if context else (),
-            self._diagnostics(budget, known, context, ready.gate if ready else None),
+            self._diagnostics(
+                budget,
+                known,
+                context,
+                ready.gate if ready else None,
+                usage=TokenUsage(*spent) if attempts else None,
+                attempts=attempts,
+                llm_called=attempts > 0,  # a call that failed is still a call
+                warnings=_notes(error.context.get("attempt_notes")),
+            ),
             (),
             error=PipelineError(error.code, error.message, error.retryable, stage),
         )

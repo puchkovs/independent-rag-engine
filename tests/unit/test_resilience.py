@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from rag_engine.domain import ErrorCode, RagError
-from rag_engine.generation.resilience import ResiliencePolicy, ResilientLLM
+from rag_engine.generation.resilience import ResiliencePolicy, ResilientLLM, deadline_scope
 from rag_engine.ports import (
     Delta,
     FinishReason,
@@ -91,10 +91,10 @@ class Tick:
         return self.now
 
 
-def wrap(inner: Flaky, **policy: float) -> tuple[ResilientLLM, Pause, Tick]:
+def wrap(inner: Flaky, *, rng: float = 0.0, **policy: float) -> tuple[ResilientLLM, Pause, Tick]:
     pause, tick = Pause(), Tick()
-    config = ResiliencePolicy(**{"backoff_s": 0.5, **policy})  # type: ignore[arg-type]
-    return ResilientLLM(inner, config, sleep=pause, monotonic=tick), pause, tick
+    config = ResiliencePolicy(**{"backoff_s": 0.5, "jitter": 0.0, **policy})  # type: ignore[arg-type]
+    return ResilientLLM(inner, config, sleep=pause, monotonic=tick, rng=lambda: rng), pause, tick
 
 
 def run[T](coro: Coroutine[Any, Any, T]) -> T:
@@ -272,3 +272,93 @@ def test_a_rejection_that_is_not_retryable_is_neither_retried_nor_counted() -> N
             run(llm.generate(REQUEST))
         assert info.value is rejected
     assert inner.calls == 4 and pause.waits == []  # no retries, and the breaker never opened
+
+
+# ------------------------------------------------------------------ rate limits (429)
+
+
+def limited(after: float | None = None) -> RagError:
+    context = {} if after is None else {"retry_after_s": after}
+    return RagError(ErrorCode.E_RATE_LIMITED, "slow down", context=context)
+
+
+def test_a_rate_limit_waits_at_least_as_long_as_the_provider_asks() -> None:
+    inner = Flaky([limited(7.0)])
+    llm, pause, _ = wrap(inner)  # the backoff alone would be 0.5 s
+    assert run(llm.generate(REQUEST)) == OK
+    assert pause.waits == [7.0]
+
+
+def test_jitter_never_shortens_a_requested_wait_and_only_shortens_a_plain_backoff() -> None:
+    hinted = Flaky([limited(8.0)])
+    llm, pause, _ = wrap(hinted, jitter=0.5, rng=1.0)
+    run(llm.generate(REQUEST))
+    assert pause.waits == [12.0]  # 8 s + up to half of it, never less than 8 s
+    plain = Flaky([DOWN])
+    llm, pause, _ = wrap(plain, jitter=0.5, rng=1.0)
+    run(llm.generate(REQUEST))
+    assert pause.waits == [0.25]  # a backoff of 0.5 s, decorrelated downwards
+    steady = Flaky([DOWN])
+    llm, pause, _ = wrap(steady, jitter=0.5, rng=0.0)
+    run(llm.generate(REQUEST))
+    assert pause.waits == [0.5]
+
+
+def test_a_wait_longer_than_the_cap_is_not_taken_and_the_error_says_when_to_come_back() -> None:
+    inner = Flaky([limited(120.0)])
+    llm, pause, _ = wrap(inner, max_wait_s=30.0)
+    with pytest.raises(RagError) as info:
+        run(llm.generate(REQUEST))
+    assert info.value.code is ErrorCode.E_RATE_LIMITED and inner.calls == 1 and pause.waits == []
+    assert (
+        info.value.context["retry_after_s"] == 120.0 and info.value.context["provider_calls"] == 1
+    )
+
+
+def test_a_wait_that_does_not_fit_the_deadline_is_not_slept() -> None:
+    inner = Flaky([limited(5.0)])
+    llm, pause, tick = wrap(inner)
+    with deadline_scope(tick.now + 3.0), pytest.raises(RagError) as info:
+        run(llm.generate(REQUEST))
+    assert info.value.code is ErrorCode.E_RATE_LIMITED and pause.waits == [] and inner.calls == 1
+
+
+def test_a_wait_that_fits_the_deadline_is_taken() -> None:
+    inner = Flaky([limited(2.0)])
+    llm, pause, tick = wrap(inner)
+    with deadline_scope(tick.now + 10.0):
+        assert run(llm.generate(REQUEST)) == OK
+    assert pause.waits == [2.0]
+
+
+def test_repeated_rate_limits_stay_within_max_retries() -> None:
+    inner = Flaky([limited(1.0)] * 9)
+    llm, pause, _ = wrap(inner, max_retries=2)
+    with pytest.raises(RagError) as info:
+        run(llm.generate(REQUEST))
+    assert inner.calls == 3 and pause.waits == [1.0, 1.0]
+    assert info.value.context["provider_calls"] == 3
+
+
+def test_a_stream_rate_limited_before_its_first_delta_honours_the_wait() -> None:
+    inner = Flaky([limited(4.0)])
+    llm, pause, _ = wrap(inner)
+
+    async def collect() -> str:
+        return "".join([d.text async for d in llm.stream(REQUEST)])
+
+    assert run(collect()) == "a b c" and pause.waits == [4.0]
+
+
+def test_cancelling_during_a_rate_limit_wait_frees_the_slot_and_leaves_no_state() -> None:
+    async def scenario() -> None:
+        inner = Flaky([limited(30.0)])
+        llm = ResilientLLM(inner, ResiliencePolicy(backoff_s=0.5, jitter=0.0))  # the real sleep
+        task = asyncio.create_task(llm.generate(REQUEST))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await asyncio.wait_for(llm.generate(REQUEST), 2) == OK  # the slot came back
+
+    run(scenario())

@@ -1,5 +1,11 @@
 """Timeouts, bounded retries, a circuit breaker and serialised access around any ``LLMProvider``.
 
+A rate limit (HTTP 429) is waited out, within limits: the provider's own ``Retry-After`` is the
+floor of the wait (jitter only lengthens it), a plain failure backs off exponentially with
+decorrelating jitter, and no wait is taken that exceeds ``max_wait_s`` or the caller's deadline
+(``deadline_scope``): the error then says when to come back (``retry_after_s``) instead of
+sleeping into a timeout. Retries stay bounded by ``max_retries``; waiting is cancellable.
+
 Only failures that say "try again" are retried: an error that is flagged ``retryable`` and is
 either "the server is unreachable or answers 5xx" (``E_PROVIDER_UNAVAILABLE``) or "slow down"
 (``E_RATE_LIMITED``). A 4xx rejection (unknown model, bad request) is neither retried nor counted
@@ -15,8 +21,11 @@ unless the policy allows more.
 from __future__ import annotations
 
 import asyncio
+import random
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from rag_engine.domain import ErrorCode, RagError, require
@@ -34,6 +43,19 @@ _RETRYABLE = frozenset({ErrorCode.E_PROVIDER_UNAVAILABLE, ErrorCode.E_RATE_LIMIT
 _BREAKING = frozenset({ErrorCode.E_PROVIDER_UNAVAILABLE, ErrorCode.E_PROVIDER_TIMEOUT})
 
 
+_DEADLINE: ContextVar[float | None] = ContextVar("rag_llm_deadline", default=None)
+
+
+@contextmanager
+def deadline_scope(at: float) -> Iterator[None]:
+    """Tell the model calls made inside that the caller gives up at ``at`` (``time.monotonic``)."""
+    token = _DEADLINE.set(at)
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
 def _transient(error: RagError) -> bool:
     return error.retryable and error.code in _RETRYABLE
 
@@ -47,6 +69,11 @@ class ResiliencePolicy:
     breaker_failures: int = 3
     breaker_reset_s: float = 60.0
     concurrency: int = 1
+    max_wait_s: float = 30.0
+    """The longest single wait taken before a retry; a longer ask is reported, not slept."""
+    jitter: float = 0.25
+    """Spread of the waits: a backoff is shortened by up to this share, a provider's own
+    ``Retry-After`` is lengthened by up to this share (never cut)."""
 
     def __post_init__(self) -> None:
         require(
@@ -56,7 +83,9 @@ class ResiliencePolicy:
             and self.backoff_factor >= 1.0
             and self.breaker_failures >= 1
             and self.breaker_reset_s > 0
-            and self.concurrency >= 1,
+            and self.concurrency >= 1
+            and self.max_wait_s >= 0
+            and 0.0 <= self.jitter <= 1.0,
             "invalid resilience policy",
         )
 
@@ -69,11 +98,13 @@ class ResilientLLM:
         *,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        rng: Callable[[], float] = random.random,
     ) -> None:
         self._inner = inner
         self._policy = policy or ResiliencePolicy()
         self._sleep = sleep
         self._monotonic = monotonic
+        self._rng = rng
         self._slots = asyncio.Semaphore(self._policy.concurrency)
         self._failures = 0
         self._opened_at: float | None = None
@@ -123,12 +154,17 @@ class ResilientLLM:
                         result = await self._inner.generate(request)
                 except TimeoutError:
                     error = self._timeout_error()
+                    error.annotate(provider_calls=attempt + 1)
                     self._failed(error)
                     raise error from None
                 except RagError as error:
-                    if _transient(error) and attempt < self._policy.max_retries:
-                        _log.warning("llm.retry", attempt=attempt + 1, code=error.code.value)
-                        await self._sleep(delay)
+                    error.annotate(provider_calls=attempt + 1)
+                    wait = self._wait(error, delay) if _transient(error) else None
+                    if wait is not None and attempt < self._policy.max_retries:
+                        _log.warning(
+                            "llm.retry", attempt=attempt + 1, code=error.code.value, wait_s=wait
+                        )
+                        await self._sleep(wait)
                         delay *= self._policy.backoff_factor
                         continue
                     self._failed(error)
@@ -160,18 +196,42 @@ class ResilientLLM:
                         started = True
                         yield delta
                 except RagError as error:
-                    retry = _transient(error) and attempt < self._policy.max_retries
-                    if started or not retry:
+                    error.annotate(provider_calls=attempt + 1)
+                    wait = self._wait(error, delay) if _transient(error) else None
+                    if started or wait is None or attempt >= self._policy.max_retries:
                         self._failed(error)
                         raise
-                    _log.warning("llm.retry", attempt=attempt + 1, code=error.code.value)
-                    await self._sleep(delay)
+                    _log.warning(
+                        "llm.retry", attempt=attempt + 1, code=error.code.value, wait_s=wait
+                    )
+                    await self._sleep(wait)
                     delay *= self._policy.backoff_factor
                     attempt += 1
                 finally:
                     aclose = getattr(iterator, "aclose", None)
                     if aclose is not None:
                         await aclose()
+
+    def _wait(self, error: RagError, backoff: float) -> float | None:
+        """Seconds to wait before the next try, or ``None`` when waiting is not worth it.
+
+        The provider's ``retry_after_s`` is a floor (jitter only adds to it); without one the
+        exponential ``backoff`` is used, shortened by jitter so simultaneous callers spread out.
+        A wait over ``max_wait_s`` or past the caller's deadline is refused.
+        """
+        policy = self._policy
+        hint = error.context.get("retry_after_s")
+        plain = backoff * (1.0 - policy.jitter * self._rng())
+        if isinstance(hint, int | float) and not isinstance(hint, bool) and hint > 0:
+            wait = max(float(hint) * (1.0 + policy.jitter * self._rng()), plain)
+        else:
+            wait = plain
+        deadline = _DEADLINE.get()
+        if wait > policy.max_wait_s or (
+            deadline is not None and self._monotonic() + wait >= deadline
+        ):
+            return None
+        return wait
 
     def _timeout_error(self) -> RagError:
         return RagError(

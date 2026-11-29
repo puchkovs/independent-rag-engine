@@ -451,6 +451,26 @@ without a citation, or citing evidence that is not among its sources cannot be b
   provider stream is closed deterministically (`generation/streams.py: closing`) by the generator
   and the pipeline instead of by the garbage collector, which would finalise it in a loop that is
   already gone. Cost: one TCP (and TLS) handshake per request, small next to a model call.
+- **Rate limits (HTTP 429).** The adapters keep from a 429 only the wait it asks for
+  (`retry_after_s`): `Retry-After` (seconds or an HTTP date), else, for a budget that is used up
+  (`x-ratelimit-remaining-*` is `0`), the longest `x-ratelimit-reset-*` (`7.66s`, `2m59.56s`, `120ms`);
+  bounded to a day; no header text reaches an error. `ResilientLLM` waits it out within limits: the
+  provider's wait is a floor (jitter only lengthens it by up to `jitter`, default 25 %), a plain failure
+  backs off exponentially with jitter that shortens it; a wait longer than `[llm] max_retry_wait_s`
+  (default 30 s) or than what is left of the caller's deadline (`deadline_scope`, set by the pipeline for
+  generation) is **not slept**: the call ends at once with `E_RATE_LIMITED` carrying `retry_after_s`,
+  so a daily quota is reported, not waited for. Retries stay bounded by `max_retries` (default 2), the
+  wait is cancellable and frees the slot, and the final error carries `provider_calls`.
+- **Accounting on failure.** A generation that fails still says what it cost: the error carries
+  `llm_attempts`, `prompt_tokens`, `completion_tokens` and `attempt_notes` (one line per attempt:
+  `finish`, reply length, output tokens, why it was rejected), and the pipeline puts them into
+  `diagnostics` (`llm_called`, `attempts`, `usage`, `warnings`). Before 2026-11-29 an error answer
+  always said `llm_called=false`, even after a provider call that failed or two rejected replies.
+  A rate-limited call that the provider refused counts as an attempt and costs no tokens.
+- **Scope ends release memory.** Closing the search scope drops the ONNX embedder's and the
+  cross-encoder's sessions and trims the heap (`close()` now releases); before, a scope that ended left
+  its session resident, so a script that opened several scopes (the live check opens one for the
+  questions and three more for the error cases) held up to four copies of the model.
 - **Reasoning models.** Their hidden thought is counted against `max_new_tokens`. A reply cut by
   the allowance before any visible text is a degenerate answer; the generator's retry then
   doubles the allowance (within the model's own cap and the window), and the answer carries the

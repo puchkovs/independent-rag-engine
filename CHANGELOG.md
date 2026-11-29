@@ -5,6 +5,22 @@ project until a release is cut.
 
 ## [Unreleased]
 
+### Live E2E round 2: rate limits, accounting, memory, durable report
+- Rate limits: a 429 now carries the provider's wait (`Retry-After`, Groq/OpenAI `x-ratelimit-reset-*`);
+  `ResilientLLM` waits it out as a floor with jitter, never beyond `max_retry_wait_s` (new `[llm]` setting,
+  default 30 s) or the request deadline, bounded by `max_retries`, cancellable; an ask that is too long
+  fails at once with `retry_after_s`.
+- Fix: an error answer reported `llm_called=false`, no attempts and no tokens even after provider calls
+  or rejected replies; failures now carry attempts, tokens and one note per attempt (finish reason,
+  reply length, rejection reason).
+- Fix: closing a search scope released nothing, so a script opening several scopes held several copies of
+  the ONNX model; `close()` now drops the session and trims the heap.
+- `llm_e2e.py`: a durable report (atomic rewrite after every case and question; states
+  PASS/FAIL/BLOCKED/INTERRUPTED; written by the watchdog before it stops the process and on SIGTERM),
+  `--tokens-per-minute/--requests-per-minute/--min-interval-s` pacing, `--stop-after-blocked`,
+  RSS/MemAvailable/swap/FD/thread samples per stage, rejected-reply excerpt and citation-format
+  diagnostics. The output defaults to `eval_runs/llm_e2e_report.json`.
+
 ### Lifecycle fixes found by the first real LLM run (Groq, GPT-OSS)
 - Fix: a released in-process model (ONNX embedder, cross-encoder) is **reloaded** on next use, from the
   pinned files after a fingerprint check, instead of failing every later query with `E_RESOURCE_GATE`.

@@ -43,9 +43,22 @@ def load_script() -> Any:
     return module
 
 
-def install(monkeypatch: pytest.MonkeyPatch, unanswerable: list[str]) -> list[httpx.Request]:
+class Fake:
+    """What the fake provider saw and how it is told to misbehave."""
+
+    def __init__(self) -> None:
+        self.seen: list[httpx.Request] = []
+        self.chat = 0  # authorised chat calls received
+        self.limited = 0  # of those, answered with 429
+        self.limit_first = 0  # the first N chat calls get a 429
+        self.always_limited = False
+        self.on_chat: Any = None  # called with the number of the chat call, before it is answered
+
+
+def install(monkeypatch: pytest.MonkeyPatch, unanswerable: list[str]) -> Fake:
     embedder = HashingEmbedder(32)
-    seen: list[httpx.Request] = []
+    fake = Fake()
+    seen = fake.seen
 
     def completion(body: dict[str, Any]) -> str:
         prompt = " ".join(str(m.get("content", "")) for m in body["messages"])
@@ -73,6 +86,14 @@ def install(monkeypatch: pytest.MonkeyPatch, unanswerable: list[str]) -> list[ht
         body = json.loads(request.content)
         if body["model"] != MODEL:
             return httpx.Response(404, json={"error": {"message": "model not found"}})
+        fake.chat += 1
+        if fake.on_chat is not None:
+            fake.on_chat(fake.chat)
+        if fake.always_limited or fake.chat <= fake.limit_first:
+            fake.limited += 1
+            return httpx.Response(
+                429, json={"error": {"message": "rate limit"}}, headers={"retry-after": "0.05"}
+            )
         text = completion(body)
         if body.get("stream"):
             chunks = [
@@ -99,7 +120,7 @@ def install(monkeypatch: pytest.MonkeyPatch, unanswerable: list[str]) -> list[ht
             transport=httpx.MockTransport(handler),
         ),
     )
-    return seen
+    return fake
 
 
 def configure(script: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -112,6 +133,17 @@ def configure(script: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr(script, "write_config", write_config)
+
+
+@pytest.fixture(autouse=True)
+def no_real_memory_checks(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The memory gate and watchdog of the real script are not the subject here (and a watchdog
+    that trips would kill the test run): the watchdog's callback is captured instead."""
+    tripped: list[Any] = []
+    guard = load_script().resource_guard
+    monkeypatch.setattr(guard, "require", lambda *_a, **_k: None)
+    monkeypatch.setattr(guard, "watchdog", lambda on_trip=None: tripped.append(on_trip))
+    return tripped
 
 
 def args(tmp_path: Path, *extra: str) -> list[str]:
@@ -133,7 +165,7 @@ def test_the_script_checks_every_stage_and_never_prints_the_key(
     code = script.main(args(tmp_path, "--output", str(out)))
     printed = capsys.readouterr()
     report = json.loads(out.read_text())
-    checks = {c["name"]: c for c in report["checks"]}
+    checks = {c["name"]: c for c in report["cases"]}
     assert KEY not in printed.out and KEY not in printed.err and KEY not in out.read_text()
     for name in (
         "ingestion", "retrieval returns evidence", "generation and citation validation",
@@ -143,8 +175,15 @@ def test_the_script_checks_every_stage_and_never_prints_the_key(
         "a wrong key is a clean error", "an unknown model is a clean error",
         "an unreachable server is a clean error", "the key appears in no error text",
     ):  # fmt: skip
-        assert checks[name]["passed"], checks[name]
-    assert code == 0 and report["all_passed"] and "Ollama" in report["note"]
+        assert checks[name]["outcome"] == "PASS", checks[name]
+    assert code == 0 and report["all_passed"] and report["state"] == "completed"
+    assert "Ollama" in report["note"]
+    stages = {r["stage"] for r in report["resources"]}
+    assert {"start", "after ingestion", "after retrieval", "end"} <= stages
+    assert all(
+        r["rss_mib"] > 0 and "fds" in r and "swap_used_mib" in r for r in report["resources"]
+    )
+    assert all(x["outcome"] == "PASS" for x in report["questions"])
     assert report["numbers"]["quality_exploratory"]["prompt_tokens"] > 0
     lines = report["questions"]  # one diagnostic line per asked question, with no text in it
     assert len(lines) == 14 and report["failure"] is None
@@ -175,8 +214,9 @@ def test_a_failure_in_the_run_is_written_into_the_report_and_fails_the_exit_code
         report["failure"]["type"] == "RuntimeError"
         and "Event loop is closed" in report["failure"]["message"]
     )
+    assert report["state"] == "failed"
     assert any(
-        c["name"] == "ingestion" and c["passed"] for c in report["checks"]
+        c["name"] == "ingestion" and c["outcome"] == "PASS" for c in report["cases"]
     )  # earlier stages kept
     assert len(report["questions"]) == 14
     assert KEY not in out.read_text() and KEY not in printed.out and KEY not in printed.err
@@ -195,3 +235,115 @@ def test_it_refuses_without_approval_a_private_corpus_or_a_key(
     assert "public corpus" in capsys.readouterr().err
     monkeypatch.delenv("FAKE_KEY")
     assert script.main(args(tmp_path)) == 3 and "is not set" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------- rate limits and stops
+
+
+def run_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+) -> tuple[Fake, dict[str, Any], int]:
+    script = load_script()
+    configure(script, monkeypatch)
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    dataset = load_dataset(ROOT / "eval/datasets/retrieval_mini_v2.json")
+    fake = install(monkeypatch, [q.question for q in dataset.questions if not q.answerable])
+    out = tmp_path / "report.json"
+    fake.out = out  # type: ignore[attr-defined]
+    return fake, {"script": script, "out": out}, 0
+
+
+def go(tmp_path: Path, fake: Fake, ctx: dict[str, Any], *extra: str) -> tuple[dict[str, Any], int]:
+    code = ctx["script"].main(args(tmp_path, "--output", str(ctx["out"]), *extra))
+    return json.loads(ctx["out"].read_text()), code
+
+
+def test_a_rate_limit_is_waited_out_and_the_run_still_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    fake.limit_first = 2  # the provider says "wait 0.05 s" twice, then answers
+    report, code = go(tmp_path, fake, ctx)
+    assert fake.limited == 2 and code == 0 and report["all_passed"]
+    assert all(x["outcome"] == "PASS" for x in report["questions"])
+
+
+def test_a_provider_that_keeps_limiting_blocks_the_questions_and_the_run_stops_asking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    fake.always_limited = True
+    report, code = go(tmp_path, fake, ctx, "--max-retries", "1", "--stop-after-blocked", "3")
+    assert code == 1 and report["all_passed"] is False and report["state"] == "completed"
+    outcomes = [x["outcome"] for x in report["questions"]]
+    assert outcomes == ["BLOCKED"] * 14  # three tried, the rest not asked: none counted as passed
+    asked = [x for x in report["questions"] if "not asked" not in x.get("detail", "")]
+    assert len(asked) == 3 and fake.limited == 3 * 2  # bounded: three questions, two calls each
+    assert all(x["llm_called"] and x["attempts"] == 1 for x in asked)  # the failed call is counted
+    assert all(x["error_code"] == "E_RATE_LIMITED" for x in asked)
+    by_name = {c["name"]: c for c in report["cases"]}
+    for name in (
+        "generation and citation validation",
+        "streaming ends with one authoritative final event",
+        "cancellation releases the request and the pipeline still answers",
+    ):
+        assert by_name[name]["outcome"] == "BLOCKED", by_name[name]
+    assert by_name["a wrong key is a clean error"]["outcome"] == "PASS"  # needs no quota
+    assert report["counts"]["BLOCKED"] >= 5 and report["counts"]["FAIL"] == 0
+
+
+def test_pacing_spaces_the_requests_and_says_how_long_it_waited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    script = ctx["script"]
+    now = [0.0]  # a clock that moves only when the pacer sleeps: the run's own speed is irrelevant
+
+    async def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    real = script.Pacer
+    monkeypatch.setattr(script, "Pacer", lambda **kw: real(**kw, clock=lambda: now[0], sleep=sleep))
+    report, code = go(tmp_path, fake, ctx, "--min-interval-s", "0.1")
+    requests = report["numbers"]["provider_requests_started"]
+    assert code == 0 and requests >= 15
+    assert report["numbers"]["pacing_waited_s"] == pytest.approx(0.1 * (requests - 1), abs=0.01)
+    assert report["pacing"]["min_interval_s"] == 0.1
+
+
+def test_the_watchdog_leaves_a_report_that_names_the_interrupted_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_real_memory_checks: list[Any]
+) -> None:
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    on_disk: dict[str, Any] = {}
+
+    def trip(number: int) -> None:
+        if number == 3:  # the memory watchdog fires while the third question is being answered
+            no_real_memory_checks[-1]()
+            on_disk.update(json.loads(ctx["out"].read_text()))
+
+    fake.on_chat = trip
+    script = ctx["script"]
+    code = script.main(
+        [a for a in args(tmp_path, "--output", str(ctx["out"])) if a != "--skip-memory-gate"]
+    )
+    assert on_disk["state"] == "interrupted" and on_disk["all_passed"] is False
+    stopped = [c for c in on_disk["cases"] if c["outcome"] == "INTERRUPTED"]
+    assert len(stopped) == 1 and stopped[0]["name"].startswith("question ")
+    assert "watchdog" in stopped[0]["detail"]
+    assert len(on_disk["questions"]) == 2 and code == 1  # the two finished ones were already saved
+
+
+def test_the_exit_by_signal_is_recorded_as_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ctx, _ = run_script(tmp_path, monkeypatch)
+
+    def stop(number: int) -> None:
+        if number == 2:
+            raise KeyboardInterrupt("signal 15")
+
+    fake.on_chat = stop
+    report, code = go(tmp_path, fake, ctx)
+    assert code == 130 and report["state"] == "interrupted"
+    assert any(c["outcome"] == "INTERRUPTED" for c in report["cases"])

@@ -61,3 +61,66 @@ def watchdog(on_trip: Callable[[], None] | None = None) -> None:
             time.sleep(0.5)
 
     threading.Thread(target=watch, daemon=True).start()
+
+
+def _status(name: str) -> int:
+    for line in Path("/proc/self/status").read_text().splitlines():
+        if line.startswith(name + ":"):
+            return int(line.split()[1])
+    return 0
+
+
+def _swap_used_kib() -> int:
+    total = free = 0
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("SwapTotal:"):
+            total = int(line.split()[1])
+        elif line.startswith("SwapFree:"):
+            free = int(line.split()[1])
+    return max(0, total - free)
+
+
+def snapshot(stage: str) -> dict[str, int | float | str]:
+    """What this process and the machine hold right now: the numbers a memory stop is read from."""
+    return {
+        "stage": stage,
+        "rss_mib": _status("VmRSS") // 1024,
+        "mem_available_mib": available() // (1024 * 1024),
+        "swap_used_mib": _swap_used_kib() // 1024,
+        "fds": len(os.listdir("/proc/self/fd")),
+        "threads": _status("Threads"),
+    }
+
+
+class Tracker:
+    """Remembers the lowest free memory and the highest resident set seen between two snapshots,
+    so a dip that came and went inside one stage is still in the report."""
+
+    def __init__(self, available: Callable[[], int] = available) -> None:
+        self._available = available
+        self._min_available: int | None = None
+        self._peak_rss: int | None = None
+
+    def poll(self) -> None:
+        free = self._available() // (1024 * 1024)
+        rss = _status("VmRSS") // 1024
+        self._min_available = (
+            free if self._min_available is None else min(self._min_available, free)
+        )
+        self._peak_rss = rss if self._peak_rss is None else max(self._peak_rss, rss)
+
+    def take(self) -> dict[str, int | None]:
+        window = {
+            "window_min_available_mib": self._min_available,
+            "window_peak_rss_mib": self._peak_rss,
+        }
+        self._min_available = self._peak_rss = None
+        return window
+
+    def start(self, every_s: float = 0.5) -> None:
+        def watch() -> None:
+            while True:
+                self.poll()
+                time.sleep(every_s)
+
+        threading.Thread(target=watch, daemon=True).start()

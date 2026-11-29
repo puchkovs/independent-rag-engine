@@ -330,6 +330,23 @@ def test_compat_an_error_event_in_the_stream_is_reported() -> None:
     assert not info.value.retryable
 
 
+def test_compat_a_429_hands_over_the_providers_wait_for_generate_and_stream() -> None:
+    def limited(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            429,
+            text="slow down",
+            headers={"retry-after": "6", "x-ratelimit-reset-tokens": "9s"},
+        )
+
+    with pytest.raises(RagError) as one:
+        asyncio.run(compat(limited).generate(REQUEST))
+    with pytest.raises(RagError) as two:
+        stream_text(compat(limited))
+    for info in (one, two):
+        assert info.value.code is ErrorCode.E_RATE_LIMITED
+        assert info.value.context["retry_after_s"] == 6.0
+
+
 def test_compat_failures_are_classified_and_the_key_never_leaks() -> None:
     llm = compat(lambda r: httpx.Response(401, text="bad key sk-secret"), api_key="sk-secret")
     with pytest.raises(RagError) as info:

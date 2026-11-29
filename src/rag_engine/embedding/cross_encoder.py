@@ -125,6 +125,10 @@ class OnnxCrossEncoder:
             self._backend = None
         gc.collect()
 
+    def close(self) -> None:
+        """End of use: drop the model (the stage that owns this encoder calls it)."""
+        self.release()
+
     def rerank(
         self, query: str, candidates: Sequence[Candidate], budget: RerankBudget
     ) -> Sequence[RerankedCandidate]:

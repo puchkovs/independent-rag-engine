@@ -197,49 +197,74 @@ class AnswerGenerator:
         warnings: list[str] = []
         failure: RagError | None = None
         raised = False
-        for attempt in range(1, self._policy.max_attempts + 1):
-            temperature = (
-                self._policy.temperature if attempt == 1 else self._policy.retry_temperature
+        made = 0  # model calls started: a call that failed still counts, and still costs time
+        notes: list[str] = []  # one line per attempt: how it ended, so a failure can be read
+        try:
+            for attempt in range(1, self._policy.max_attempts + 1):
+                temperature = (
+                    self._policy.temperature if attempt == 1 else self._policy.retry_temperature
+                )
+                request = GenerationRequest(
+                    request_id,
+                    rendered.system_prompt,
+                    rendered.prompt,
+                    GenerationParams(temperature, max_new, self._llm.limits().context_window),
+                )
+                made += 1
+                result = await self._llm.generate(request)
+                usage = TokenUsage(
+                    usage.prompt_tokens + result.usage.prompt_tokens,
+                    usage.completion_tokens + result.usage.completion_tokens,
+                )
+                latency += result.latency_ms
+                warnings = self._inspect(result.usage.prompt_tokens, counted, result.finish_reason)
+                if raised:
+                    warnings.append("answer_budget_raised")
+                notes.append(
+                    f"attempt{attempt}:finish={result.finish_reason.value},"
+                    f"chars={len(result.text.strip())},out={result.usage.completion_tokens}"
+                )
+                try:
+                    outcome = self._finalize(
+                        result.text, context, rendered, usage, attempt, latency
+                    )
+                except RagError as error:
+                    if error.code not in {
+                        ErrorCode.E_DEGENERATE_ANSWER,
+                        ErrorCode.E_CITATION_INVALID,
+                    }:
+                        raise
+                    failure = error
+                    notes[-1] += f",problem={error.code.value}"
+                    _log.warning("generation.retry", attempt=attempt, code=error.code.value)
+                    if error.code is ErrorCode.E_DEGENERATE_ANSWER and (
+                        result.finish_reason is FinishReason.LENGTH
+                    ):
+                        # cut off by the allowance before any visible text: a reasoning model
+                        # spends it on hidden thought, so the same allowance would fail again
+                        larger = self._larger_allowance(max_new, counted)
+                        raised = raised or larger > max_new
+                        max_new = larger
+                    continue
+                self._record(outcome)
+                return _with_warnings(outcome, warnings)
+            assert failure is not None  # noqa: S101 - max_attempts >= 1, so a failure was recorded
+            if isinstance(failure, CitationRejected) and self._policy.unverified_on_invalid:
+                outcome = self._unverified(
+                    failure, rendered, usage, self._policy.max_attempts, latency
+                )
+                self._record(outcome)
+                return _with_warnings(outcome, [*warnings, *(notes if made > 1 else [])])
+            raise failure
+        except RagError as error:
+            # what was spent before the failure is not lost: the caller reports it
+            error.annotate(
+                attempt_notes=tuple(notes),
+                llm_attempts=made,
+                prompt_tokens=usage.prompt_tokens,
+                completion_tokens=usage.completion_tokens,
             )
-            request = GenerationRequest(
-                request_id,
-                rendered.system_prompt,
-                rendered.prompt,
-                GenerationParams(temperature, max_new, self._llm.limits().context_window),
-            )
-            result = await self._llm.generate(request)
-            usage = TokenUsage(
-                usage.prompt_tokens + result.usage.prompt_tokens,
-                usage.completion_tokens + result.usage.completion_tokens,
-            )
-            latency += result.latency_ms
-            warnings = self._inspect(result.usage.prompt_tokens, counted, result.finish_reason)
-            if raised:
-                warnings.append("answer_budget_raised")
-            try:
-                outcome = self._finalize(result.text, context, rendered, usage, attempt, latency)
-            except RagError as error:
-                if error.code not in {ErrorCode.E_DEGENERATE_ANSWER, ErrorCode.E_CITATION_INVALID}:
-                    raise
-                failure = error
-                _log.warning("generation.retry", attempt=attempt, code=error.code.value)
-                if error.code is ErrorCode.E_DEGENERATE_ANSWER and (
-                    result.finish_reason is FinishReason.LENGTH
-                ):
-                    # cut off by the allowance before any visible text: a reasoning model
-                    # spends it on hidden thought, so the same allowance would fail again
-                    larger = self._larger_allowance(max_new, counted)
-                    raised = raised or larger > max_new
-                    max_new = larger
-                continue
-            self._record(outcome)
-            return _with_warnings(outcome, warnings)
-        assert failure is not None  # noqa: S101 - max_attempts >= 1, so a failure was recorded
-        if isinstance(failure, CitationRejected) and self._policy.unverified_on_invalid:
-            outcome = self._unverified(failure, rendered, usage, self._policy.max_attempts, latency)
-            self._record(outcome)
-            return _with_warnings(outcome, warnings)
-        raise failure
+            raise
 
     # ----------------------------------------------------------------- streaming
 
@@ -312,6 +337,12 @@ class AnswerGenerator:
                 yield CitationsEvent(())
                 yield DoneEvent(_with_warnings(rejected, ["usage_estimated"]))
                 return
+            error.annotate(
+                llm_attempts=1,
+                prompt_tokens=counted,
+                completion_tokens=self._llm.count_tokens(full),
+                usage_estimated=True,
+            )
             raise
         self._record(outcome)
         outcome = _with_warnings(outcome, ["usage_estimated"])

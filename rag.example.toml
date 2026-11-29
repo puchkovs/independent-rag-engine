@@ -109,6 +109,7 @@ enabled = false
 # base_url = "http://127.0.0.1:11434"
 # request_timeout_s = 180
 # max_retries = 2                   # only for "unreachable", "5xx" and "slow down" errors
+# max_retry_wait_s = 30            # longest wait before a retry; a "slow down" asking for more fails at once
 # keep_alive = "0"                  # Ollama: unload the model after every answer (the safe default
 #                                   # here; a resident model plus the embedder may not fit in memory,
 #                                   # and a value other than "0" is refused together with [rerank])
