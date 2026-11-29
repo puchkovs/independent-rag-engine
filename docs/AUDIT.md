@@ -14,7 +14,7 @@ per-phase evidence tables are in [TESTING.md](TESTING.md). No target was changed
 | FR-20…22 (MCP, ANN, agentic search) | DEFERRED, outside the first release |
 | NFR-01, 03–12 | PASS (NFR-12: Linux verified, macOS NOT VERIFIED) |
 | NFR-02 | environment PASS, database-size clause FAIL (F-2) |
-| Quality targets | **FAIL / open**: sufficiency gate; **NOT VERIFIED**: real model, reviewed labels, judge |
+| Quality targets | **FAIL / open**: sufficiency gate; **PARTLY VERIFIED**: real model (one hosted model; local not run); **NOT VERIFIED**: reviewed labels, judge |
 | Tests | 2006 passed, 11 skipped (opt-in external), 14 perf tests run separately; coverage 95 % of `src/` |
 | Static checks | ruff, mypy strict (src, tests, eval, scripts), 11 import contracts, notices/SBOM check, gitleaks, pip-audit |
 
@@ -33,7 +33,7 @@ per-phase evidence tables are in [TESTING.md](TESTING.md). No target was changed
 | FR-09 | PASS | dense, BM25, RRF, filters DSL; retrieval metrics in [RETRIEVAL_EVALUATION.md](RETRIEVAL_EVALUATION.md) |
 | FR-10 | PASS | optional cross-encoder with fallback, off by default (ADR 0014, 0018); memory guard forbids reranker plus resident LLM |
 | FR-11 | PASS | packer and builder tests, truncation report in diagnostics |
-| FR-12 | PASS (stub and scripted) | generation, streaming, retries, resilience: `tests/unit`, `tests/e2e`; **no real model run, see L-1** |
+| FR-12 | PASS (stub and scripted) | generation, streaming, retries, resilience: `tests/unit`, `tests/e2e`; **one hosted model run, no local model run, see L-1** |
 | FR-13 | PASS | citation parsing and validation levels 1–2 (lexical overlap is a screen, not entailment: documented) |
 | FR-14 | PASS (mechanism); quality FAIL | statuses, post-checks, refusal marker and the gate with `rag calibrate` ([ADR 0021](adr/0021-rag-calibrate.md), `tests/e2e/test_calibrate_cli.py`); the gate misses its quality target (G-1) |
 | FR-15 | PASS | versions, soft delete, GC: `tests/integrity` |
@@ -140,11 +140,13 @@ which no score of topical similarity separates; labels unreviewed, so some may b
 needs reviewed labels and a new untouched held-out set; until then the criterion is open and not
 weakened. The existing thresholds still apply only to an index that someone has calibrated (F-1).
 
-### L-1 Real language model: NOT VERIFIED
+### L-1 Real language model: PARTLY VERIFIED
 
-No chat model ran through the pipeline. The memory gate refused `qwen3.5:4b` (needs 4.1 GiB, 3.23 GiB
-available, no free swap); it was not weakened and no process was stopped. The measurement is
-prepared and reproducible: [LLM_VERIFICATION.md](LLM_VERIFICATION.md).
+**Hosted:** one model, `openai/gpt-oss-20b` through Groq, ran the whole pipeline on 14 questions (14 of 14 as
+expected; 2026-11-29); labels unreviewed, lexical judge, uncalibrated gate; it proves nothing for other
+models or providers. **Local: not verified.** The memory gate refused `qwen3.5:4b` (needs 4.1 GiB, 3.23 GiB
+available, no free swap); it was not weakened and no process was stopped. Both are in
+[LLM_VERIFICATION.md](LLM_VERIFICATION.md).
 
 ### H-1 Human review and judge calibration: NOT VERIFIED
 
@@ -161,9 +163,9 @@ criterion is unmet, and no judge is calibrated. The review kit is in [DATASET_RE
 | 2 Sources and change detection | PASS | NFR-04 |
 | 3 Parsing and chunking | PASS | budgets 14 of 14, isolated worker |
 | 4 Embeddings | PASS | E5 ONNX default; measurements in EMBEDDING_BAKEOFF.md |
-| 5 Retrieval | PASS | hybrid by default (ADR 0013); NFR-01, 03 |
+| 5 Retrieval | PASS | dense by default, hybrid optional (ADR 0013); NFR-01, 03 |
 | 6 Reranking | PASS | optional, off by default; gain on dev, memory-guarded |
-| 7 Generation | PASS with stub; real model NOT VERIFIED | |
+| 7 Generation | PASS with stub; hosted model PASS on one model; local model NOT VERIFIED | |
 | 8 Pipeline | PASS | gate quality FAIL (G-1) |
 | 9 Evaluation | PASS | protocol; labels NOT VERIFIED |
 | 10 API | PASS | D-1 fixed |

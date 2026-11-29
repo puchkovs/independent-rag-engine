@@ -202,7 +202,7 @@ the gate target, a reviewed dataset of at least 100 questions, a real-model meas
 | Soak, one search per minute for an hour: RSS growth under 10 %, errors under 2 %, no out-of-memory kill (P11.4) | **passed**, see below |
 | Documentation with a link checker (P11.5) | README, ARCHITECTURE, DEVELOPMENT, TESTING, CONTRIBUTING, SECURITY, PROVENANCE, CHANGELOG, ADRs; `tests/unit/test_docs_links.py` |
 | Licences, notices, SBOM, audit (P11.6) | `THIRD_PARTY_NOTICES.md` and `sbom.cdx.json` generated from `uv.lock` (54 components, none under a forbidden licence) and checked in CI; `pip-audit` and the licence check in CI |
-| Release v0.1.0 and the decision on publicity (P11.7) | **not done on purpose**: a checklist is in [RELEASE.md](RELEASE.md); the version, tag and publication are the owner's decisions (the licence, MIT, is chosen) |
+| Release v0.1.0 and the decision on publicity (P11.7) | **done as a pre-release** (v0.1.0 Alpha, 2026-11-29): the state and the open items are in [RELEASE.md](RELEASE.md), what follows in [ROADMAP.md](ROADMAP.md) |
 | Optional adapters, LanceDB/ANN and MCP (P11.8) | not implemented; the vector index and the pipeline sit behind ports, so they can be added without touching the core |
 | Secret scan clean | gitleaks in CI, green on every pull request |
 | Performance budgets (NFR-04 and the Phase 3 parse and chunk budgets) | `pytest -m perf` on the quiet reference machine, 2026-11-28: 14 of 14 within budget, for example a rescan of 1000 unchanged files in 0.15 s (budget 5 s) and 25 MB peak for a 2 MB document (budget 150 MB) |
@@ -270,12 +270,38 @@ Two findings.
    closes the connections of finished threads when a new thread asks for one
    (`tests/integration/test_store_reader_connections.py`, red before: 35 handles open after 30 finished
    threads). Two shorter runs after the fix held the descriptors at 18 to 20 under the same concurrent
-   load, but **both were stopped by the memory watchdog at the first ingest**, so the full run with
-   concurrent indexing has **not** been repeated after the fix.
+   load but were stopped by the memory watchdog at the first ingest; the full run was repeated on
+   2026-11-29 once the memory was there (next section).
 2. **Simultaneous searches are refused, not queued.** The ONNX embedder serves one query at a time; a
    second request that arrives meanwhile gets `503` with the code `E_RESOURCE_GATE` and `Retry-After: 1`
    (two of three, in this run). That bounds memory by design and is documented in [API.md](API.md), but a
    client must retry; the soak counts these apart from errors.
+
+### Hard soak repeated after the fix (2026-11-29, `eval/scripts/soak.py --workers 3 --churn-every 60`)
+
+The same real server and model, ten minutes, three clients every five seconds, a second process
+re-indexing an edited document every 60 seconds. All eight criteria of the script passed.
+
+| | result | criterion |
+|---|---|---|
+| requests | 360 in 120 rounds of three; **120 served (200), 240 refused with 503 `E_RESOURCE_GATE`** | |
+| errors other than that 503 | 0 | below 2 % |
+| indexing by the second process | 8 of 8 succeeded; the server kept answering | all succeed |
+| resident memory | 1162.1 to 1164.1 MiB (+0.17 %), maximum 1164.8 MiB | growth below 10 % |
+| file descriptors | 18 to 20 | no leak (the earlier run went 19 to 62) |
+| threads | 13 to 13 | no leak |
+| write-ahead log, maximum | 1.7 MiB | below 64 MiB |
+| stop on `SIGTERM` | clean | clean |
+| the server | survived, no out-of-memory kill | survives |
+| lowest available memory on the machine | 2.09 GiB | (watchdog stops the run at 0.45 GiB) |
+| slowest of the three requests of a round, p50 / maximum | 0.040 s / 5.93 s (the first round) | |
+
+**What this does not hide.** Only **one of every three simultaneous searches was served**: the ONNX
+embedder handles one query at a time, and the other two were refused at once with the documented, retryable
+`503 E_RESOURCE_GATE` (`Retry-After: 1`), in every one of the 120 rounds. That is the design (it bounds
+memory), the soak counts those refusals apart from errors, and a client has to retry; it is also a real
+limit on concurrent use, carried into the post-release roadmap ([ROADMAP.md](ROADMAP.md)). The run covers
+search with the real embedding model, not answers: no language model ran in it.
 
 **Resource rule learned.** The server alone needs 2.5 GiB available; concurrent indexing loads the
 model a second time, so that variant now needs 3.7 GiB (the gate says so) and was refused on this

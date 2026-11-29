@@ -1083,7 +1083,7 @@
   "info": {
     "description": "Local-first retrieval-augmented generation over your own documents.\n\nErrors are `application/problem+json` (RFC 9457) with the engine's stable `code`. An answer has\none of four statuses: `answered`, `insufficient_evidence`, `unverified` or `error`; only an\n`answered` result carries text, and every citation in it points at evidence of the same request.\n",
     "title": "Independent RAG Engine API",
-    "version": "0.0.1"
+    "version": "0.1.0"
   },
   "openapi": "3.1.0",
   "paths": {

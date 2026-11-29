@@ -5,6 +5,24 @@ project until a release is cut.
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.0] - 2026-11-29 (Alpha, pre-release)
+
+The first release: a functionally complete engine whose quality is **not yet accepted**. What is proven and
+what is open is in [docs/RELEASE.md](docs/RELEASE.md); what comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
+The sections below are the development history up to this release, newest first.
+
+### Final validation
+- Reranking measured on dataset version 2 (hard, dev, 53 unreviewed questions): nDCG@10 0.826 to 0.994 on
+  dense and 0.625 to 0.994 on hybrid, at about 2.6 s a search (15 ms without) and a 2.4 GiB peak. **Dense
+  stays the default mode and the reranker stays optional**; `docs/BASELINE_V2.md`.
+- Hard soak repeated after the descriptor-leak fix: all eight criteria passed (RSS +0.17 %, descriptors 18
+  to 20, threads 13, WAL 1.7 MiB, 8 of 8 re-indexings, clean stop). Of 360 concurrent requests 120 were
+  served and 240 got the documented retryable `503 E_RESOURCE_GATE`; `docs/TESTING.md`.
+- Version set to 0.1.0; post-release roadmap in `docs/ROADMAP.md`; README, `docs/RELEASE.md` and the
+  release notes describe the Alpha and its open items.
+
 ### Live round 4: the hosted check passed; technical debt recorded
 - Fourth real run (Groq, `openai/gpt-oss-20b`, 6114eac): 11 of 11 cases, 14 of 14 questions, no error, no
   rate limit, no retry, peak RSS 1175 MiB. Scope: that model through that provider only; 14 questions,
