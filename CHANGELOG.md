@@ -5,6 +5,16 @@ project until a release is cut.
 
 ## [Unreleased]
 
+### Live round 4: the hosted check passed; technical debt recorded
+- Fourth real run (Groq, `openai/gpt-oss-20b`, 6114eac): 11 of 11 cases, 14 of 14 questions, no error, no
+  rate limit, no retry, peak RSS 1175 MiB. Scope: that model through that provider only; 14 questions,
+  unreviewed labels, a lexical judge, an uncalibrated gate; nothing for other models or Ollama.
+- Real rejected replies confirm TD-1 (correct terse answers under the 20-character floor) and TD-2 (citations
+  written as `【E1】`); four retries cost about 23 % of the question tokens. `answer.v1`, the floor and the
+  strict citation check are unchanged. The debt is in `docs/RELEASE.md`.
+- Live check: `tokens_spent` now includes the streamed answer and the request after the cancellation;
+  `tokens_questions` is the questions' own total.
+
 ### Live E2E round 3: terse answers, connect timeouts, end-to-end metrics
 - Found in the third live run (Groq, GPT-OSS; 9 cases and 11 of 14 questions passed, 0 blocked): two
   questions failed `E_DEGENERATE_ANSWER` because a correct terse reply (`14 days [E1]`, `HTTP status 429.
