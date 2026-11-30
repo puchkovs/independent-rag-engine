@@ -17,10 +17,10 @@ local models `multilingual-e5-small` (ONNX) and `bge-reranker-v2-m3` (int8), Oll
 | Quality gates | verified | ruff, format, mypy strict, import-linter (11 contracts), `uv lock --check`; **2252 passed, 11 skipped** (the skipped are `external`, needing model files) |
 | Sufficiency gate code | implemented | `retrieval/sufficiency.py` (rule, thresholds, binding), `evaluation/gate_calibration.py`, `rag calibrate`; a calibration is bound to model, rule version and retrieval shape |
 | Gate quality, headline figure | not reproduced today | 72.5 % correct refusals (29/40, Wilson 95 % [57.2, 83.9]) at 4.2 % false (4/96, [1.6, 10.2]) with the reranker. The reranker peaks at about 2.4 GiB; with 2.2 GiB available the project's own gate would refuse the run, so the figure is quoted from `eval_runs/gate_v2_final.json`. The interval lies wholly below 90 %: the target is unmet, not a matter of noise |
-| **Held-out set is not independent** | **problem** | 3 of its 40 unanswerable questions are word for word in `retrieval-hard@v2` test (a split already read for gate research), and one hard-test question is in `retrieval-mini@v2` dev, which fed the calibration. The calibration set itself shares nothing with the held-out set. Per-question results were not stored, so the effect on 72.5 % cannot be computed: the bounds for the 37 remaining are 70.3 % (all three were refusals) to 78.4 % (none were) |
+| **Held-out set: spent, only partly independent** | **problem** | 3 of its 40 unanswerable questions are word for word in `retrieval-hard@v2` test (a split already read for gate research), over a different corpus; none of its questions is in the calibration data (hard dev and mini dev). Its adoption into the gate's code and ADR 0020 followed its read (section 3). Per-question results were not stored, so the effect of the 3 on 72.5 % cannot be computed: the bounds for the 37 remaining are 70.3 % (all three were refusals) to 78.4 % (none were) |
 | Evaluation labels | verified, problem | all 185 questions of version 2 and all 136 of `gate-heldout@v2` are `unreviewed` (read from the files); the "100 reviewed questions" criterion is unmet |
 | Automatic audit | verified | hard + mini: 170 correct, 15 doubtful, 0 incorrect. `gate-heldout@v2` (never audited before): **94 / 36 / 6**. The 6 "incorrect" are all "absent term occurs in the corpus" on unanswerable questions; reading the passages of 4 of them, the term check fired on scattered word stems and the labels look right (a machine reading, not a review) |
-| Unanswerable counts | problem | hard 30 (15 dev, 15 test), mini 8, gate set 40: far below the 100 / 100 / 200 that `GATE_PLAN.md` needs for a result that can demonstrate 90 % |
+| Unanswerable counts | problem | hard 30 (15 dev, 15 test), mini 8, gate set 40: far below the 100 / 100 / 200 that `GATE_PLAN.md` needs for an interval that can clear 90 % |
 | Retrieval baseline | **reproduced** | hard v2 dev, 53 answerable, dense / hybrid / lexical: **0 per-question differences** from the stored run (`eval_runs/baseline_repro_2026-11-30/`, 30 s, peak RSS 1334 MiB, dense p50 15.4 ms against 15.1) |
 | Embedding concurrency | defect reproduced, then fixed | bare adapter, real E5: 3 simultaneous queries gave 1 served and 2 `E_RESOURCE_GATE`; 12 gave 1 and 11. Those refusals were `retryable: false` with no `Retry-After`, although `API.md` said otherwise |
 | Local Ollama end to end | **not verified** | `llm_smoke.py` refuses: needs 4.1 GiB, 2.17 available, swap free 0. Not worked around |
@@ -50,16 +50,21 @@ one. **No independent final test exists today.**
 3. **Required.** WP1 to WP4 of [GATE_PLAN.md](GATE_PLAN.md): diagnosis on development only, candidates
    chosen by the rule fixed in advance, thresholds on calibration only, the final set read once.
 
-*Acceptance (the gate targets do not move: correct refusals >= 90 %, false refusals <= 10 %).*
-- **met** = the point estimates on the sealed final set reach both targets, with the sample sizes and
-  Wilson 95 % intervals printed next to them;
-- **demonstrated** = the interval is on the right side of the target too (lower bound >= 90 % for correct
-  refusals, upper bound <= 10 % for false ones);
-- the quality of the gate is **accepted** only when it is *met* on a sealed, reviewed final set of at
-  least the size chosen in section 4, read once; a single measurement that misses is **not accepted**, and
-  a single measurement that hits is a point estimate with an interval, not a proof;
-- if the targets are not met the gate stays "not accepted", 0.2.0 stays an Alpha / pre-release, the
-  release notes say so, and what is still needed is listed (a new final set is required for the next try).
+*Acceptance (the gate targets do not move: correct refusals >= 90 %, false refusals <= 10 %; both must hold).*
+- **Target reached (point estimate):** on the sealed final set the point estimates reach both targets.
+- **Interval clears the target:** the lower bound of the 95 % two-sided Wilson interval of the correct
+  refusal rate is >= 90 % *and* the upper bound of the false refusal rate is <= 10 %. This describes the
+  sample under the assumptions of section 4; it is not a proof of the true rate and the plan does not
+  call it one.
+- Sample sizes and both intervals are printed next to every figure; clusters (the same fact asked in two
+  languages) are counted and a cluster-aware interval is given beside the plain one.
+- The quality of the gate is **accepted** only if the target is reached on a sealed, reviewed final set of
+  at least the size chosen in section 4, read once, with the method and thresholds frozen in an ADR
+  before it was opened. Reaching the target on one measurement is a point estimate with an interval, not
+  a reason to stop checking; missing it is **not accepted** and the sample is not enlarged afterwards
+  (section 4).
+- If the targets are not reached the gate stays "not accepted", 0.2.0 stays an Alpha / pre-release, the
+  release notes say so, and what is still needed is listed (a new final set is needed for the next try).
 
 *Verification.* `dataset_crosscheck.py`, `audit_questions.py`, `rag eval validate`, `rag calibrate run
 --holdout`, and the frozen record in an ADR before the final set is opened.
@@ -115,9 +120,13 @@ refusals falling from 240 of 360 to those the bounds allow.
 
 *Risks that remain.* (1) A caller's cancellation never interrupts the model: a cancelled call still costs
 its inference time, and a client that cancels in a loop wastes capacity (bounded by the queue). (2) The
-turn is released when the Python task ends; if the process is killed, nothing matters. (3) `wait_idle` has
-no timeout of its own: it waits as long as an inference runs (milliseconds to a few seconds on this
-model). (4) The queue is per embedder instance: a server that also indexes holds two (see below). (5)
+turn is released when the Python task ends; if the process is killed, nothing matters. (3) A *hung* inference cannot be killed: its worker thread stays inside the model, so capacity is
+lost until it returns. It cannot hold callers indefinitely, though: waiting calls are refused after
+`queue_max_wait_s` (`queue_timeout`), callers beyond the places at once (`queue_full`), and a turn that
+finds the model still busy with an abandoned call waits `queue_idle_wait_s` (30 s, `wait_idle` with a
+timeout) and is refused with `model_busy`; **no refusal ever starts a second inference** (tested with a
+backend that hangs and counts the threads inside the model). What remains is that a model that never
+returns needs a restart; the refusals say which reason applies. (4) The queue is per embedder instance: a server that also indexes holds two (see below). (5)
 Ollama is deliberately not queued. (6) The reranker is untouched and its behaviour under concurrency is
 unmeasured.
 
@@ -153,76 +162,128 @@ Slimmer storage ([ADR 0022](adr/0022-slimmer-storage.md)), a lighter reranker, a
 (TD-1 to TD-4), macOS in CI, chunking and retrieval experiments (only on reviewed labels), a shared
 embedder for indexing and search, a queue for the reranker.
 
-## 3. Data: what was found, what was exposed, what can still be independent
+## 3. Data: what was found, what each set was used for
 
-**Three different categories, not to be mixed** (`eval/scripts/dataset_crosscheck.py`,
-`eval/scripts/audit_questions.py`; 321 questions):
+**Reading a question, or running an automatic audit over it, is not tuning.** What counts against a
+set's independence is a *decision* taken from its *results* (a rule, a model, a default, a threshold, a
+prompt, an algorithm). The table lists, per set, what was viewed, what was decided from it, and whether
+any threshold, prompt or algorithm changed. Where the history cannot be established the conservative
+reading is kept and said.
+
+| Set (questions; unanswerable) | Results viewed | Decisions taken from them | Thresholds / prompts / algorithms changed | What cannot be established, and the role kept |
+|---|---|---|---|---|
+| `retrieval-hard@v2` dev (68; 15) | per-question retrieval metrics for three modes; six gate rules fitted on it; reranker bake-off; the five-fold cross-validation of ADR 0020 (with mini dev, 21 unanswerable); the label audit | ADR 0018: dense default kept, reranker off, gate criterion left open, the "dense OR coverage" policy rejected; ADR 0020: reranker logit chosen over dense and combined rules | the gate rule changed from version 1 to 2 (signal precedence; commit `2ff2ec2`). **No threshold is shipped** (the gate is open until `rag calibrate` runs on a user's index); no prompt; retrieval defaults untouched ("nothing tuned", `BASELINE_V2.md`). Labels changed v1 to v2 after the audit | nothing to hide: this is the development set. Role: development and regression |
+| `retrieval-mini@v2` dev (28; 6) | the same kinds of results; ADR 0013/0014 saturation | ADR 0013 (dense default), ADR 0014 (reranker off) | none beyond the above | its 14 live-run questions (first 8 answerable and 6 unanswerable in file order, both splits) were read in every hosted round; those rounds changed provider handling (retries, rate limits, token allowance on retry), **not** `answer.v1`, the 20-character floor or the citation check (`RELEASE.md`, TD-1 to TD-4 recorded instead). Role: development; the live-run questions are exposed |
+| `retrieval-hard@v2` test (73; 15) | the v1 split of the same questions read twice (gate research on 2026-11-28; baseline), the v2 split once (baseline): aggregate retrieval metrics, and for the gate the rates of each fitted rule | ADR 0018 policy statements (a fitted combination "overfit", "dense OR coverage" refused almost nothing) and the confirmation of the dense default | none made *from* it that the documents record: rules were fitted on dev and applied to test without refitting | whether the aggregate rates shaped which policies were rejected: ADR 0018 says they did. **Spent** (a second read ends its held-out status) |
+| `retrieval-mini@v2` test (16; 2) | read once for the baseline; part of the live-run questions | confirmation only | none | **Spent** |
+| `gate-heldout@v2` (136; 40) | read once, aggregate rates only (per-question results were not stored): 72.5 % / 4.2 % with the reranker logit, 32.5 % / 6.3 % with dense | ADR 0020 was accepted after the read; the docstring of `sufficiency.py` cites the held-out numbers as the reason for the precedence | rule version 1 to 2 committed at 08:47 (+03) on 2026-11-28; the read file is stamped 06:16 (local, +03), about two and a half hours earlier. No threshold, prompt or other algorithm | the run file states `chosen_before_held_out: ["rerank_top"]`, but the same script wrote it after the read and there is no independent timestamp of the decision. **Conservative reading: the read informed the algorithm and the ADR.** It was built from fact tables by the same generator family as the hard set, so it is also close to it in style. **Spent** and not an independent final |
+| all 321 | the automatic audit, the audit notes, the review pack, and in this work a reading of the passages behind 25 questions | none about the gate or the retrieval | none | exposure of this kind (reading, auditing) does not by itself change independence; it does mean no existing question can be *sealed*, because the people designing the method have seen them |
+
+**Categories of finding, kept apart** (`dataset_crosscheck.py`, `audit_questions.py`):
 
 | Category | What | Items |
 |---|---|---|
-| **Exact duplicates across sets** (a fact, not an opinion) | the same question text in two sets, over different corpora (no document is shared between the corpora) | `retrieval-hard@v2/no-answer-6` = `gate-heldout@v2/absent-6` ("Who is the data protection officer?"); `no-answer-10` = `absent-5` (bicycle storage); `no-answer-22` = `near-miss-15` (price of a cafeteria lunch, Russian); `no-answer-18` (hard test) = `retrieval-mini@v2/ru-n1` (mini dev; year-end bonus, Russian). All four are unanswerable in both sets |
-| **Exact repeats inside one set** (noted, not leaks) | in `gate-heldout@v2`, the Russian question of an English-document twin equals the Russian question of the Russian-document twin, so one text counts twice with different gold documents | `en_library-2-cross`/`ru_library-2-same`, `en_phones-1-cross`/`ru_phone-1-same`, `en_audit-1-cross`/`ru_audit-1-same`, `en_mentoring-2-cross`/`ru_mentor-2-same`; they make the effective sample smaller than its count |
-| **Conflicting labels** (the same or a near-identical question labelled differently) | none found | 0 |
-| **Near repeats** (similar wording) | 7, all inside one set: hard negatives that differ by design (database against laptop backups, vacation policy versions, remote-work years) and English and Russian twins | noted |
-| **Machine suspicions** (an opinion of a program; not a finding of error) | `hard` + `mini`: 15 doubtful (6 dense close call, 4 another passage fits better, 3 gold not ranked first, 2 near duplicate), 0 incorrect. `gate-heldout`: 36 doubtful (31 unanswerable questions whose nearest passage scores high, 10 answerable near duplicates) and 6 "incorrect", all the check "an absent term occurs" on unanswerable questions | to be decided by the reviewer; of 4 of the 6 I read the passages and the labels look right, which is a reading and not a review |
+| **Exact duplicates across sets** (fact) | the same question text in two sets over **different corpora**; no document is shared by the corpora (`hard_v1` 26 documents, `gate_v2` 24, `mini_v1` 18; no pair of documents with 90 % shared five-word shingles) | `hard/no-answer-6` = `gate/absent-6` (data protection officer); `no-answer-10` = `absent-5` (bicycle); `no-answer-22` = `near-miss-15` (price of a cafeteria lunch, Russian); `hard/no-answer-18` = `mini/ru-n1` (year-end bonus, Russian). Reading the whole corpora for the pilot, all four are unanswerable in **each** corpus |
+| **Exact repeats inside one set** (fact, noted) | in `gate-heldout@v2` the Russian question of an English-document twin equals the Russian question of the Russian-document twin | `en_library-2-cross`/`ru_library-2-same`, `en_phones-1-cross`/`ru_phone-1-same`, `en_audit-1-cross`/`ru_audit-1-same`, `en_mentoring-2-cross`/`ru_mentor-2-same`; they make the effective sample smaller than its count |
+| **Conflicting labels** (fact) | same or near-identical text labelled differently | none |
+| **Near repeats** (fact, noted) | 7, all inside one set: hard negatives that differ by design, and English and Russian twins | noted |
+| **Machine suspicions** (an opinion, not a finding) | `hard` + `mini`: 15 doubtful, 0 incorrect; `gate-heldout`: 36 doubtful and 6 "incorrect" (all "an absent term occurs") | to be decided by the reviewer; in the pilot all 6 flagged unanswerable questions look right to me after reading the whole corpus; I changed no label |
+| **A defect found by reading** (fact) | `en_holidays.md` and `ru_holidays.md`, twins, give different closed days (25 December and 1 January against 31 December and 8 March); and `en_release.md` (Tuesday 14:00 UTC) against `ru_release.md` (Thursday 16:00 Moscow time) | these make two questions ambiguous (pilot items 15 and 19) |
 
-**What each set was used for, and what that leaves** (counters from `eval_runs/test_access.json`):
+**What the repeats mean with different corpora.** Because the answerability of a question depends on the
+corpus, the same text over another corpus is a different test item: the retrieval, the scores and the
+nearest passages differ. What is shared is the *wording and the design of the near miss*. For the fitting
+of the gate the effect is nil as far as the record shows: thresholds and rules were fitted on hard dev and
+mini dev, and no repeated text of `gate-heldout@v2` is in them; the one repeat that touches calibration
+data (`mini/ru-n1`) is in hard test, not in the held-out set. For independence the effect is that three
+of the held-out set's 40 unanswerable questions were also read in a spent split. The four duplicated
+questions are **not** replaced: the reviewer decides, and the sets stay spent. Replacing a question in a
+read set and calling the set independent again would be a new final set in disguise.
 
-| Set | Questions (unanswerable) | What was done with it | Role now |
-|---|---|---|---|
-| `retrieval-hard@v2` dev | 68 (15) | development: retrieval decisions (ADR 0013, 0014, 0018), gate rules fitted, reranker bake-off, 21-question calibration with mini dev | development / regression material |
-| `retrieval-mini@v2` dev | 28 (6) | the same | development / regression material |
-| `retrieval-hard@v2` test | 73 (15) | read for the v2 baseline (counter 1); the v1 split of the same questions was read twice for gate research | **spent**: a historical number, not a final |
-| `retrieval-mini@v2` test | 16 (2) | read once for the v2 baseline | **spent** |
-| `gate-heldout@v2` | 136 (40) | read once for the 72.5 % / 4.2 % result; overlaps hard test (3) | **spent** and not independent |
-| all 321 | | the automatic audit, its notes, the review pack, and in this session a reading of four passages | **exposed**: every one has been seen by the people and tools that design the method |
-
-**Conclusion.** None of the existing questions can be a sealed final test, and the spent sets stay spent
-([GATE_PLAN.md](GATE_PLAN.md) rule 2). Once reviewed, the two *dev* splits are legitimate development
-material (21 unanswerable, 75 answerable). The final set must be new questions written after the method
-and its thresholds are frozen, kept outside the development environment, identified by a digest in the
-repository and opened once. The four duplicated questions are **not** replaced automatically: the
-reviewer decides, and whatever is decided, the sets stay labelled spent. Replacing a question in a read
-set and calling the set independent again would be a new final set in disguise.
+**Conclusion.** No existing question can be a sealed final test. Once reviewed, the two *dev* splits are
+legitimate development material (21 unanswerable, 75 answerable). The final set must be new questions
+written after the method and its thresholds are frozen, kept outside the development environment,
+identified by a digest in the repository and opened once.
 
 ## 4. How much new data: precision, budget and acceptance
 
-The number follows from what the measurement must be able to say. For a target of 90 % correct refusals,
-`P(met)` is the chance that the point estimate reaches 90 % and `P(demonstrated)` the chance that the
-Wilson lower bound does too, for a gate whose true rate is given (exact binomial; false refusals are the
-mirror image with a 10 % target and an upper bound):
+**Fixed before any final result is seen.** Two metrics on two different groups of questions: the *correct
+refusal rate* on the unanswerable questions U (target >= 90 %) and the *false refusal rate* on the
+answerable ones A (target <= 10 %). Both targets must hold.
 
-| unanswerable in the final set | smallest count that is *met* | smallest count that is *demonstrated* | true rate 88 % | 90 % | 92 % | 94 % | 96 % |
-|---:|---:|---:|---|---|---|---|---|
-| 60 | 54 (90.0 %) | 59 (98.3 %) | 0.41 / 0.00 | 0.61 / 0.01 | 0.80 / 0.04 | 0.93 / 0.12 | 0.99 / 0.30 |
-| 100 | 90 (90.0 %) | 96 (96.0 %) | 0.33 / 0.01 | 0.58 / 0.02 | 0.82 / 0.09 | 0.96 / 0.28 | 1.00 / 0.63 |
-| 150 | 135 (90.0 %) | 143 (95.3 %) | 0.27 / 0.00 | 0.57 / 0.01 | 0.85 / 0.08 | 0.98 / 0.32 | 1.00 / 0.75 |
-| 200 | 180 (90.0 %) | 189 (94.5 %) | 0.23 / 0.00 | 0.56 / 0.02 | 0.88 / 0.12 | 0.99 / 0.46 | 1.00 / 0.89 |
+*Statement used for each metric.* The 95 % two-sided Wilson interval is reported; for a target on one
+side it is read one-sidedly (the lower bound against 90 % for correct refusals, the upper bound against
+10 % for false refusals), which is a one-sided 97.5 % bound. The two metrics are in different samples and
+the requirement is that both hold (an intersection of two tests), so no further correction is applied;
+the risk that one of them fails by chance is stated in the tables below.
 
-(each cell: P(met) / P(demonstrated).) Half-width of the 95 % interval at an observed 90 %: 8.5 points at
-50, 6.0 at 100, 4.8 at 150, 4.2 at 200. For answerable questions (false refusals), 100 questions can
-demonstrate at most 4 refusals, 150 at most 7, 200 at most 11, 300 at most 19.
+*Assumptions, and where they do not hold.* The interval treats the questions as independent draws from
+one population. Here (1) the questions are written from fact tables, many in English-Russian twins of the
+same fact, so they are clustered: with two questions per fact the design effect is up to 2, and with the
+mix actually present it is taken as 1.3 for planning (100 questions then carry the information of about
+77); a cluster-aware interval (`stats.cluster_bootstrap`, clusters = a fact) is reported beside the plain
+one and the number of clusters is printed; (2) the population is this synthetic corpus, not a user's
+documents, so the interval says nothing about another index (that is what `rag calibrate` is for);
+(3) the final set is drawn after the method is frozen, from material not used in development, so the
+draws are independent of the fitting. Per-kind rates (near miss, out of scope, partial) are reported as
+description and are not tested.
 
-What this says: (1) with 100 unanswerable questions a gate whose true rate is only 88 % still *meets*
-the target a third of the time, so a point estimate on 100 is weak evidence of acceptance, while a gate at
-96 % *demonstrates* it only 63 % of the time; (2) 200 raises that to 89 % and shrinks the interval to
-about 4 points; (3) below 60 nothing useful can be said. The 700 of the earlier draft is not a
-requirement; it was a budget guess. Three options, to be chosen against the owner's time:
+**No enlarging after looking.** The sizes below are fixed before the final set is written. After the
+final set has been read nothing is added to it, and a miss is not repaired by more questions: the next
+attempt is a new, separately sealed set. A two-stage design (a first part read, then a second part if the
+result is unclear) is possible only if it is written into an ADR *before* any read, with the error rate
+split between the stages, which costs power; it is not planned.
 
-| Option | Dev (new, beside the 96 reviewed dev questions) | Calibration (new) | Final (new, sealed) | New questions | What it can claim |
-|---|---|---|---|---:|---|
-| **Minimum** | 40 unanswerable | 60 unanswerable + 90 answerable | 100 unanswerable + 150 answerable | 440 | *met* with a wide interval; *demonstrated* only if the gate is at about 96 % or better; false refusals demonstrated at 4 % or better |
-| **Recommended** | 60 unanswerable | 80 unanswerable + 120 answerable | 150 unanswerable + 200 answerable | 610 | *demonstrated* at 96 % with 75 % probability, interval about 5 points |
-| **Plan** (`GATE_PLAN.md`) | 100 + 150 | 100 + 150 | 200 + 300 | about 900 | *demonstrated* at 94 % with 46 %, at 96 % with 89 % |
+*Sizes (U = unanswerable, A = answerable; "reuse" = existing questions, once reviewed, used as development
+material).*
 
-Why these numbers: the final set sets the claim (table above); the calibration set must place one threshold
-at the 10 % false-refusal quantile of the answerable scores, whose standard error is 3 points at 100
-answerable and 2.4 at 150, with enough unanswerable questions (60 to 80) that the chosen threshold is not
-decided by one question; development needs at least 20 questions of each kind of unanswerable (near miss,
-out of scope, partially answerable) for WP1 to say which kind slips through. The review time is an
-assumption: at 60 questions an hour the options are about 7, 10 and 15 hours of reading; the 25-question
-batch will give the real speed, and the choice should be revisited with it. A cheaper way to the same
-precision does not exist: fewer questions only widen the interval.
+| Option | Part | U | A | New | Reuse | Purpose |
+|---|---|---:|---:|---:|---:|---|
+| **440 (minimum)** | development | 61 | 75 | 40 | 96 | WP1 diagnosis; 61 U allow about 20 of each of three kinds |
+| | calibration | 60 | 90 | 150 | 0 | place the threshold; SE of the 10 % quantile of A is 3.2 points at 90 |
+| | final | 100 | 150 | 250 | 0 | the single read |
+| | **total new** | | | **440** | | 40 + 150 + 250 |
+| **610 (recommended)** | development | 81 | 75 | 60 | 96 | as above, with more near misses |
+| | calibration | 80 | 120 | 200 | 0 | SE of the quantile 2.7 points |
+| | final | 150 | 200 | 350 | 0 | the single read |
+| | **total new** | | | **610** | | 60 + 200 + 350 |
+| **about 900 (`GATE_PLAN.md`)** | development | 100 | 150 | 154 | 96 | |
+| | calibration | 100 | 150 | 250 | 0 | SE 2.4 points at 150 |
+| | final | 200 | 300 | 500 | 0 | the single read |
+| | **total new** | | | **about 904** | | 154 + 250 + 500 |
+
+*What the final part can say*, exact binomial, independent draws (before the clustering penalty). "Point"
+= the chance that the point estimate reaches the target; "interval" = the chance that the one-sided
+bound clears it. Rows: the true rate of the gate; both samples are independent, so the joint chance is the
+product.
+
+| Final part (U / A) | Correct refusals: refusals needed for point / interval | False refusals: refusals allowed for point / interval |
+|---|---|---|
+| 100 / 150 | 90 (90.0 %) / 96 (96.0 %) | 15 (10.0 %) / 7 (4.7 %) |
+| 150 / 200 | 135 / 143 (95.3 %) | 20 / 11 (5.5 %) |
+| 200 / 300 | 180 / 189 (94.5 %) | 30 / 19 (6.3 %) |
+
+| True rates (correct refusal / false refusal) | 100 / 150: point, interval | 150 / 200: point, interval | 200 / 300: point, interval |
+|---|---|---|---|
+| 96 % / 4 % | 1.00, 0.47 | 1.00, 0.67 | 1.00, 0.88 |
+| 94 % / 6 % | 0.94, 0.09 | 0.97, 0.15 | 0.99, 0.30 |
+| 92 % / 8 % | 0.70, 0.01 | 0.75, 0.01 | 0.80, 0.02 |
+| 90 % / 10 % (exactly at the targets) | 0.33, 0.00 | 0.32, 0.00 | 0.31, 0.00 |
+| 88 % / 12 % (below both) | 0.09, 0.00 | 0.06, 0.00 | 0.04, 0.00 |
+
+Reading: a point-estimate rule passes about a third of the time for a gate that sits exactly at the
+targets and 4 to 9 % of the time for one that misses both by two points, whatever the size; the size
+decides how often the *interval* can clear: at a true 96 % / 4 % it does 47 %, 67 % and 88 % of the time
+for the three options, and at 94 % / 6 % only 9 %, 15 % and 30 %. With the clustering penalty these
+chances are lower. So the options buy different things: the minimum can show that a very good gate (about
+96 % / 4 %) reached the targets, but a gate at 94 % / 6 % will rarely have an interval that clears (9 to
+30 %, at any of the sizes); a result "reached the target, interval does not clear it" is then the expected
+outcome and is reported as that. The recommended size buys better odds and a narrower interval (half-width
+about 5 points at 150 U near 90 %, and 3 to 4 at 200 A near 5 %). This is the reason to choose, together with the owner's
+review time; the 700 of the earlier draft was only a budget guess and is not a requirement.
+
+Review time is an assumption of 60 questions an hour (about 7, 10 and 15 hours for 440, 610 and 904
+questions); the 25-question batch gives the measured speed.
 
 ## 5. Resources and how to run what is blocked
 
@@ -261,7 +322,7 @@ below 0.45 GiB available.
 ## 7. What needs the owner
 
 1. Decide the 25 questions of `review_batch_01.md` and tell me how long it took (it sets the data plan).
-2. Choose the data option of section 4 (or give a review budget) and the release rule of section 2 A.
+2. After checking the calculation (section 4) and the pilot, choose the data option (or give a review budget) and the release rule of section 2 A.
 3. Provide memory for the blocked jobs (section 5), another machine for Ollama, or a hosted key.
 4. Review time for the new calibration and final sets.
 5. Disk is 97 % full (5.3 GB free).
@@ -271,4 +332,4 @@ below 0.45 GiB available.
 Review of the queue pull request, then, independent of the owner: nothing else is open that fits this
 machine. Waiting for the owner or for memory: soak with the queue; reviewed dataset version 3; WP0 data
 of the chosen option; WP1 to WP4 of the gate plan; the Ollama run; release notes that say what was met,
-what was demonstrated and what was not. Quality is **not accepted** until the final set says otherwise.
+which targets were reached by the point estimate, whether the interval cleared them, and what was not. Quality is **not accepted** until the final set says otherwise.

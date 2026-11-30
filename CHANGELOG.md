@@ -25,7 +25,9 @@ released and no v0.2.0 criterion is claimed as met.
   retryable); queue refusals are, on `/v1/search` and on `/v1/answers` (the answer path had no header).
 - A call that started after its predecessor's event loop had ended mid-inference (the command line runs one
   loop per call) was refused by the ONNX adapter: the queue now waits for the model to be idle
-  (`OnnxEmbedder.wait_idle`), so two inferences never overlap.
+  (`OnnxEmbedder.wait_idle`), so two inferences never overlap. The wait is bounded
+  (`queue_idle_wait_s`, 30 s): after it the call is refused with `model_busy`; it never starts a second
+  inference while the first is still inside the model.
 - `test_the_latency_of_a_question_does_not_include_the_pacing_wait` depended on the speed of the machine
   (the pacer waits less when a question is slow); it now uses one virtual clock and asserts exact values.
 

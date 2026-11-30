@@ -56,7 +56,9 @@ queue sits in front of it (`[embedding] queue_max_waiting`, default 8, and `queu
 providers that serve requests concurrently, such as Ollama, are used as they are). A search or
 answer that arrives while another is being embedded **waits its turn**, in arrival order. It is refused only
 when the queue is full or its wait ran out: `503`, the code `E_RESOURCE_GATE`, `retryable: true`,
-`Retry-After: 1` and `context.reason` of `queue_full` or `queue_timeout`; a client should retry. A client
+`Retry-After: 1` and `context.reason` of `queue_full`, `queue_timeout` or `model_busy` (the model is
+still inside a call whose caller has gone, and did not finish within `queue_idle_wait_s`, default 30); a
+client should retry. A client
 that disconnects while waiting leaves the queue at once. The bounds keep memory and latency predictable on a
 small machine; the refusal is not an error of the request. Before 0.2.0 there was no queue: the second of two
 simultaneous searches was refused at once, and that refusal carried `retryable: false` and no `Retry-After`

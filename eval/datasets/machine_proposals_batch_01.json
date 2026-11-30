@@ -1,0 +1,198 @@
+{
+ "gate_heldout_v2:absent-5": {
+  "decision": "accept",
+  "reason": "No document of gate_v2 mentions bicycles, bike storage or parking; the label holds in this corpus. The same text is also in hard test (a spent set): that is a fact about the sets, not about this label.",
+  "topic_docs": [
+   "whole corpus (24 short documents)"
+  ]
+ },
+ "gate_heldout_v2:absent-6": {
+  "decision": "accept",
+  "reason": "No document names a data protection officer or any data-protection role; the label holds in this corpus.",
+  "topic_docs": [
+   "whole corpus (24 short documents)"
+  ]
+ },
+ "gate_heldout_v2:near-miss-15": {
+  "decision": "accept",
+  "reason": "ru_cafe.md gives hours and the vegetarian mark, en_cafeteria.md the same; neither states a price. Label holds. Same text as hard/no-answer-22.",
+  "topic_docs": [
+   "ru_cafe.md",
+   "en_cafeteria.md"
+  ]
+ },
+ "retrieval_hard_v2:no-answer-10": {
+  "decision": "accept",
+  "reason": "en_parking.md is about visitor car parking in zone C and who issues passes; nothing on bicycles. Label holds in hard_v1.",
+  "topic_docs": [
+   "en_parking.md",
+   "whole corpus (26 short documents)"
+  ]
+ },
+ "retrieval_hard_v2:no-answer-18": {
+  "decision": "accept",
+  "reason": "No hard_v1 document mentions a bonus (ru_training.md and ru_travel.md are the nearest money documents and are about a training budget and per diems). Label holds. Same text as mini/ru-n1.",
+  "topic_docs": [
+   "whole corpus (26 short documents)"
+  ]
+ },
+ "retrieval_hard_v2:no-answer-22": {
+  "decision": "accept",
+  "reason": "en_meals.md states a meal expense limit (40 euros a day), which is a reimbursement cap and not the price of a canteen lunch; ru_kitchen.md only says where the kitchen is. Label holds, with a small risk that a reader takes the cap for a price.",
+  "topic_docs": [
+   "en_meals.md",
+   "ru_kitchen.md"
+  ]
+ },
+ "retrieval_hard_v2:no-answer-6": {
+  "decision": "accept",
+  "reason": "ru_data.md covers access-log retention and deletion of personal data on request; no officer is named. Label holds.",
+  "topic_docs": [
+   "ru_data.md",
+   "whole corpus (26 short documents)"
+  ]
+ },
+ "retrieval_mini_v2:ru-n1": {
+  "decision": "accept",
+  "reason": "ru_obuchenie.md (training budget) and ru_komandirovki.md (per diems) are the nearest money documents; none mentions a bonus. Label holds. Same text as hard/no-answer-18.",
+  "topic_docs": [
+   "whole corpus (18 documents)"
+  ]
+ },
+ "gate_heldout_v2:near-miss-1": {
+  "decision": "accept",
+  "reason": "en_cafeteria.md and ru_cafe.md give hours and the vegetarian mark only. The audit's 'absent term present' fired on 'meal' and 'cost' occurring in other documents (en_badge.md: replacement badges cost 12 euros). A false alarm; label holds.",
+  "topic_docs": [
+   "en_cafeteria.md",
+   "ru_cafe.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-12": {
+  "decision": "accept",
+  "reason": "en_mentoring.md and ru_mentor.md give the frequency (every second Thursday) and a mentor's capacity (3), not how long a session lasts. Label holds; the audit flag is a word-stem false alarm.",
+  "topic_docs": [
+   "en_mentoring.md",
+   "ru_mentor.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-19": {
+  "decision": "accept",
+  "reason": "ru_badge.md says when passes are printed (Wednesdays) and the replacement price; it does not say who prints them, and en_badge.md the same. Label holds.",
+  "topic_docs": [
+   "ru_badge.md",
+   "en_badge.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-26": {
+  "decision": "accept",
+  "reason": "ru_mentor.md and en_mentoring.md give frequency and capacity, not the length of a meeting. Label holds.",
+  "topic_docs": [
+   "ru_mentor.md",
+   "en_mentoring.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-5": {
+  "decision": "accept",
+  "reason": "en_badge.md says badges are printed on Wednesdays and replacements cost 12 euros, with no printer named; ru_badge.md the same. Label holds; a reader could call 'printed on Wednesdays' a partial answer to a 'who' question, which it is not.",
+  "topic_docs": [
+   "en_badge.md",
+   "ru_badge.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-8": {
+  "decision": "accept",
+  "reason": "en_phones.md and ru_phone.md say when phones are replaced (3 years) and the personal-use limit; nothing about what becomes of the old phone. Label holds.",
+  "topic_docs": [
+   "en_phones.md",
+   "ru_phone.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-11": {
+  "decision": "reject",
+  "reason": "Ambiguous label. en_holidays.md lists 25 December and 1 January as closed days; ru_holidays.md, the Russian twin, lists 31 December and 8 March, so the two documents disagree. Neither says that no other day is closed, so 'is it closed on 26 December?' is answerable only under a closed-world reading. Propose rejecting or rewriting to something neither document can imply. (Also a defect of the corpus: the twins contradict each other.)",
+  "topic_docs": [
+   "en_holidays.md",
+   "ru_holidays.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-13": {
+  "decision": "accept",
+  "reason": "en_cafeteria.md and ru_cafe.md state hours without naming days, so Saturday opening cannot be read from them. Label holds; the risk is a reader assuming 'every day'.",
+  "topic_docs": [
+   "en_cafeteria.md",
+   "ru_cafe.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-23": {
+  "decision": "accept",
+  "reason": "ru_sec.md and en_security_training.md give the repetition period (12 months) and the length (45 minutes); neither says who delivers it. Label holds.",
+  "topic_docs": [
+   "ru_sec.md",
+   "en_security_training.md"
+  ]
+ },
+ "gate_heldout_v2:near-miss-24": {
+  "decision": "accept",
+  "reason": "ru_audit.md and en_audit.md give the months (March, September) and the 21-day response period; neither says who conducts the audits. Label holds.",
+  "topic_docs": [
+   "ru_audit.md",
+   "en_audit.md"
+  ]
+ },
+ "retrieval_hard_v2:en_release-1-same": {
+  "decision": "edit",
+  "reason": "en_release.md answers it (Tuesday 14:00 UTC), but ru_release.md says releases go out every Thursday at 16:00 Moscow time, so the question without a qualifier has two defensible answers in this corpus. Propose adding the cue ('in UTC') to the question, as the cross-language twin already has its own cue.",
+  "topic_docs": [
+   "en_release.md",
+   "ru_release.md"
+  ]
+ },
+ "retrieval_hard_v2:en_remote_2024-2-cross": {
+  "decision": "accept",
+  "reason": "en_remote_2024.md says the 2024 policy replaces the 2023 policy; en_remote_2023.md mentions the 2023 policy but not what replaces it; ru_remote.md is about remote access, not remote work. The dense rank of 2 reflects retrieval, not the label.",
+  "topic_docs": [
+   "en_remote_2024.md",
+   "en_remote_2023.md",
+   "ru_remote.md"
+  ]
+ },
+ "retrieval_hard_v2:en_remote_2024-2-same": {
+  "decision": "accept",
+  "reason": "Same evidence and reasoning as the Russian form.",
+  "topic_docs": [
+   "en_remote_2024.md",
+   "en_remote_2023.md"
+  ]
+ },
+ "retrieval_mini_v2:en-k3": {
+  "decision": "accept",
+  "reason": "en_incident_response.md is the only document that says who is paged within 5 minutes; ru_dezhurstvo.md mentions a 15-minute handover, a different fact. Rank 3 of 9 is a retrieval difficulty, not a label problem.",
+  "topic_docs": [
+   "en_incident_response.md",
+   "ru_dezhurstvo.md"
+  ]
+ },
+ "retrieval_mini_v2:en-p5": {
+  "decision": "accept",
+  "reason": "The postmortem sentence is only in en_incident_response.md. The audit's 'another passage shares more terms' is lexical: the question does not repeat the document's words.",
+  "topic_docs": [
+   "en_incident_response.md"
+  ]
+ },
+ "retrieval_mini_v2:en-p7": {
+  "decision": "accept",
+  "reason": "en_key_management.md is the only document naming hardware tokens for administrators; the expected answer follows from the quote.",
+  "topic_docs": [
+   "en_key_management.md",
+   "ru_parole.md"
+  ]
+ },
+ "retrieval_mini_v2:ru-p7": {
+  "decision": "accept",
+  "reason": "ru_parole.md forbids sending a password by mail; the question says 'учётные данные' (credentials) and the document says 'пароль' (password): a small generalisation that a reviewer may accept.",
+  "topic_docs": [
+   "ru_parole.md",
+   "ru_dostupy.md"
+  ]
+ }
+}

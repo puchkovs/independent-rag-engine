@@ -18,14 +18,18 @@ import csv
 import json
 import re
 from pathlib import Path
+from typing import Any
 
+from rag_engine.domain import Language
 from rag_engine.evaluation.crosscheck import fold
 from rag_engine.evaluation.review_kit import SourceDataset, load_source
+from rag_engine.lexical.analysis import analyze
 
 ROOT = Path(__file__).resolve().parents[2]
 DATASETS = ("retrieval_hard_v2", "retrieval_mini_v2", "gate_heldout_v2")
 AUDITS = ("question_audit_v2_semantic.json", "question_audit_gate_v2_semantic.json")
 NOTES = ("audit_notes_v2.json", "machine_notes_gate_v2.json")
+PROPOSALS = "machine_proposals_batch_01.json"
 SPENT = {"retrieval_hard_v2": {"test"}, "gate_heldout_v2": {"test"}}
 """Splits that were already read to make a decision (docs/GATE_PLAN.md): not for tuning again."""
 _WORD = re.compile(r"[^\W_]{3,}", re.UNICODE)
@@ -82,6 +86,17 @@ OPTIONS = (
     "reject: not usable (say why in notes)",
 )
 
+HOW_TO = (
+    "**How to confirm that nothing answers a question.** The nearest passage is not enough: the "
+    "answer could be in another document, or in the other language. For each *unanswerable* "
+    "question the entry lists (1) the terms searched, (2) **every** document of the corpus that "
+    "contains any of them, (3) the documents to read in full (the topic in both languages). The "
+    "corpora are tiny (18, 24 and 26 documents, 385 to 777 words), so the appendix at the end "
+    "prints each whole, and reading it end to end is the surest check. For an *answerable* "
+    "question, check that the quote answers it and that no other document gives a different "
+    "answer to the same words.\n"
+)
+
 
 def _flag_ids(row: dict[str, str]) -> set[str]:
     return {part.split(":", 1)[0] for part in row["machine_findings"].split(" | ") if part}
@@ -135,24 +150,81 @@ def first_batch(rows: list[dict[str, str]]) -> list[tuple[str, dict[str, str]]]:
     return list(chosen.values())
 
 
-def write_batch(rows: list[dict[str, str]], outdir: Path) -> None:
+def term_hits(question: str, absence: str, corpus: dict[str, str]) -> tuple[str, str]:
+    """The stems looked for, and every document of the corpus that holds at least one of them.
+
+    One nearest passage cannot show that nothing answers a question: the answer may sit in another
+    document or in the other language. This lists *all* documents with any of the question's content
+    stems or of the terms that must be absent, so that a reviewer reads each of them.
+    """
+    stems = {doc: set(analyze(text, Language.MIXED).split()) for doc, text in corpus.items()}
+    common = {
+        t
+        for t in set().union(*stems.values())
+        if sum(t in v for v in stems.values()) > 0.3 * len(stems)
+    }
+    wanted = {
+        t
+        for t in analyze(f"{question} {absence}", Language.MIXED).split()
+        if len(t) >= 3 and t not in common
+    }
+    found: list[str] = []
+    for doc in sorted(corpus):
+        have = wanted & stems[doc]
+        if have:
+            found.append(f"{doc} [{', '.join(sorted(have))}]")
+    return ", ".join(sorted(wanted)), "; ".join(found)
+
+
+def write_batch(
+    rows: list[dict[str, str]],
+    outdir: Path,
+    corpora: dict[str, dict[str, str]],
+    proposals: dict[str, dict[str, Any]],
+) -> None:
     picked = first_batch(rows)
+    enriched: list[tuple[str, dict[str, str]]] = []
+    for why, row in picked:
+        key = f"{row['dataset']}:{row['id']}"
+        proposal = proposals.get(key, {})
+        absence = row["absence_terms"]
+        stems, hits = term_hits(row["question"], absence, corpora[row["dataset"]])
+        enriched.append(
+            (
+                why,
+                {
+                    **row,
+                    "terms_looked_for": stems,
+                    "documents_with_any_term": hits,
+                    "documents_to_read": "; ".join(proposal.get("topic_docs", [])),
+                    "machine_proposed_decision": proposal.get("decision", ""),
+                    "machine_proposed_reason": proposal.get("reason", ""),
+                },
+            )
+        )
+    fields = [
+        "why_here", *COLUMNS[:19], "terms_looked_for", "documents_with_any_term",
+        "documents_to_read", "machine_proposed_decision", "machine_proposed_reason", *COLUMNS[19:],
+    ]  # fmt: skip
     with (outdir / "review_batch_01.csv").open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["why_here", *COLUMNS])
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
-        writer.writerows({"why_here": why, **row} for why, row in picked)
+        writer.writerows({"why_here": why, **row} for why, row in enriched)
     lines = [
         "# First review batch\n",
-        f"{len(picked)} questions, chosen by a fixed rule (`first_batch` in `review_pack.py`). "
-        "Everything under *machine* is a program's opinion and is **not** a review; nothing here "
-        "is human-reviewed until you decide and `review_kit.py apply` records it under your "
-        "name. Spent set = already read to make a decision; the questions stay in the record "
-        "either way.\n",
+        f"{len(enriched)} questions, chosen by a fixed rule (`first_batch` in `review_pack.py`). "
+        "Everything marked *machine* is a program's opinion (mine) and is **not** a review: no "
+        "question here is human-reviewed until you decide and `review_kit.py apply` records it "
+        "under your name. *Spent* = the set was already read to make a decision.\n",
         "Decide each with one of:\n",
         *[f"- {option}" for option in OPTIONS],
         "",
+        HOW_TO,
     ]
-    for number, (why, row) in enumerate(picked, 1):
+    used: list[str] = []
+    for number, (why, row) in enumerate(enriched, 1):
+        if row["dataset"] not in used:
+            used.append(row["dataset"])
         lines += [
             f"## {number}. `{row['dataset']}` / `{row['id']}`  ({row['split']}, "
             f"{'spent' if row['spent_set'] == 'yes' else 'not spent'})",
@@ -162,9 +234,15 @@ def write_batch(rows: list[dict[str, str]], outdir: Path) -> None:
             f"- **Expected answer:** {row['expected_answer'] or '(none)'}",
             f"- **Exact source fragment:** {row['exact_source_fragment']}",
         ]
-        if row["nearest_passage"]:
-            lines.append(f"- **Nearest passage in the corpus:** {row['nearest_passage']}")
+        if row["expected_answerable"] == "no":
+            lines += [
+                f"- **Terms searched (stems):** {row['terms_looked_for']}",
+                "- **Every document containing any of them:** "
+                f"{row['documents_with_any_term'] or '(none)'}",
+                f"- **Nearest passage:** {row['nearest_passage']}",
+            ]
         lines += [
+            f"- **Documents to read in full:** {row['documents_to_read']}",
             f"- *Machine, audit:* {row['machine_audit_verdict']}"
             + (f" - {row['machine_findings']}" if row["machine_findings"] else ""),
             *(
@@ -172,9 +250,18 @@ def write_batch(rows: list[dict[str, str]], outdir: Path) -> None:
                 if row["machine_cross_dataset"]
                 else []
             ),
-            f"- *Machine, note:* {row['machine_proposed_note']}",
+            f"- ***Machine-proposed decision: {row['machine_proposed_decision']}*** "
+            f"- {row['machine_proposed_reason']}",
             "- **Your decision:** accept / edit / reject  (reason or edit: ______)\n",
         ]
+    lines.append("# Appendix: the whole corpora\n")
+    for name in used:
+        corpus = corpora[name]
+        lines.append(f"## Corpus of `{name}` ({len(corpus)} documents)\n")
+        for doc in sorted(corpus):
+            body = " ".join(corpus[doc].split("\n", 2)[-1].split()) if "\n" in corpus[doc] else ""
+            lines.append(f"- `{doc}`: {body}")
+        lines.append("")
     (outdir / "review_batch_01.md").write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -234,6 +321,7 @@ def main() -> int:
                     "expected_answerable": "yes" if q.answerable else "no",
                     "expected_answer": q.reference_answer or "",
                     "source_document": ", ".join(sorted({r.doc for r in q.gold})),
+                    "absence_terms": ", ".join(q.absence_terms),
                     "exact_source_fragment": fragment
                     or f"(none; the terms below must not occur) {', '.join(q.absence_terms)}",
                     "nearest_passage": ""
@@ -252,11 +340,12 @@ def main() -> int:
     args.outdir.mkdir(parents=True, exist_ok=True)
     target = args.outdir / "review_pack_v2.csv"
     with target.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(COLUMNS))
+        writer = csv.DictWriter(handle, fieldnames=list(COLUMNS), extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
     if args.first_batch:
-        write_batch(rows, args.outdir)
+        proposals = json.loads((ROOT / "eval/datasets" / PROPOSALS).read_text("utf-8"))
+        write_batch(rows, args.outdir, {src.name: dict(src.corpus) for src in sources}, proposals)
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["machine_proposed_action"]] = counts.get(row["machine_proposed_action"], 0) + 1
