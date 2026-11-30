@@ -124,12 +124,12 @@ def first_batch(rows: list[dict[str, str]]) -> list[tuple[str, dict[str, str]]]:
         "also in another set (word for word)", [r for r in by_key if r["machine_cross_dataset"]], 8
     )
     take(
-        "unanswerable, but the audit says an absent term is present",
+        "unanswerable question picked by an automatic check on its label",
         [r for r in by_key if r["machine_audit_verdict"] == "incorrect"],
         6,
     )
     take(
-        "unanswerable, but a passage looks like an answer",
+        "unanswerable question picked by an automatic similarity check",
         [
             r
             for r in by_key
@@ -138,7 +138,7 @@ def first_batch(rows: list[dict[str, str]]) -> list[tuple[str, dict[str, str]]]:
         4,
     )
     take(
-        "answerable, but the audit doubts the evidence",
+        "answerable question picked by an automatic check on its evidence",
         [
             r
             for r in by_key
@@ -148,6 +148,16 @@ def first_batch(rows: list[dict[str, str]]) -> list[tuple[str, dict[str, str]]]:
         BATCH_SIZE,
     )
     return list(chosen.values())
+
+
+_FUNCTION_WORDS = (
+    "the a an can could would should does did are was were has have had will shall may must "
+    "not and "
+    "or but for with from this that these those when where what who whom whose which how why much "
+    "many long often one any each there their it its you your we our they after before about "
+    "как что кто где когда какой какая какое какие сколько можно ли по при для или это на в с из "
+    "за от до не и а но чем если"
+)
 
 
 def term_hits(question: str, absence: str, corpus: dict[str, str]) -> tuple[str, str]:
@@ -163,10 +173,11 @@ def term_hits(question: str, absence: str, corpus: dict[str, str]) -> tuple[str,
         for t in set().union(*stems.values())
         if sum(t in v for v in stems.values()) > 0.3 * len(stems)
     }
+    plain = set(analyze(_FUNCTION_WORDS, Language.MIXED).split())
     wanted = {
         t
         for t in analyze(f"{question} {absence}", Language.MIXED).split()
-        if len(t) >= 3 and t not in common
+        if len(t) >= 3 and t not in common and t not in plain
     }
     found: list[str] = []
     for doc in sorted(corpus):
@@ -202,24 +213,40 @@ def write_batch(
                 },
             )
         )
-    fields = [
-        "why_here", *COLUMNS[:19], "terms_looked_for", "documents_with_any_term",
-        "documents_to_read", "machine_proposed_decision", "machine_proposed_reason", *COLUMNS[19:],
+    blind = [
+        "why_here", "dataset", "id", "split", "spent_set", "language", "type", "question",
+        "expected_answerable", "expected_answer", "source_document", "exact_source_fragment",
+        "nearest_passage", "terms_looked_for", "documents_with_any_term", "documents_to_read",
+        "decision", "edited_question", "edited_reference_answer", "notes",
     ]  # fmt: skip
     with (outdir / "review_batch_01.csv").open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer = csv.DictWriter(handle, fieldnames=blind, extrasaction="ignore")
         writer.writeheader()
         writer.writerows({"why_here": why, **row} for why, row in enriched)
     lines = [
-        "# First review batch\n",
+        "# First review batch (blind)\n",
         f"{len(enriched)} questions, chosen by a fixed rule (`first_batch` in `review_pack.py`). "
-        "Everything marked *machine* is a program's opinion (mine) and is **not** a review: no "
-        "question here is human-reviewed until you decide and `review_kit.py apply` records it "
-        "under your name. *Spent* = the set was already read to make a decision.\n",
+        "This page holds the evidence only. **A program's opinions are deliberately not on it** "
+        "(the audit's verdicts and my proposed decisions are in "
+        "`review_batch_01_machine.md`): open "
+        "that file *after* you have decided, so that it cannot steer you. No question here is "
+        "human-reviewed until you decide and `review_kit.py apply` records it under your name. "
+        "*Spent* = the set was already read to make a decision.\n",
         "Decide each with one of:\n",
         *[f"- {option}" for option in OPTIONS],
         "",
+        "Please note the time you start and finish: it sets the plan for the new questions "
+        "(total minutes: ______).\n",
         HOW_TO,
+    ]
+    machine = [
+        "# Machine view of the first batch (open after deciding)\n",
+        "Everything here is a program's opinion (the automatic audit and my reading of the "
+        "corpora) "
+        "and is **not** a review. The proposals were made from the whole corpus, not from the "
+        "nearest passage alone; they may be wrong.\n",
+        "| # | Set / id | Why here | Audit | Proposed | Reason |",
+        "|---:|---|---|---|---|---|",
     ]
     used: list[str] = []
     for number, (why, row) in enumerate(enriched, 1):
@@ -241,19 +268,19 @@ def write_batch(
                 f"{row['documents_with_any_term'] or '(none)'}",
                 f"- **Nearest passage:** {row['nearest_passage']}",
             ]
+        if row["machine_cross_dataset"]:
+            lines.append(f"- **Same text elsewhere:** {row['machine_cross_dataset']}")
         lines += [
             f"- **Documents to read in full:** {row['documents_to_read']}",
-            f"- *Machine, audit:* {row['machine_audit_verdict']}"
-            + (f" - {row['machine_findings']}" if row["machine_findings"] else ""),
-            *(
-                [f"- *Machine, other sets:* {row['machine_cross_dataset']}"]
-                if row["machine_cross_dataset"]
-                else []
-            ),
-            f"- ***Machine-proposed decision: {row['machine_proposed_decision']}*** "
-            f"- {row['machine_proposed_reason']}",
             "- **Your decision:** accept / edit / reject  (reason or edit: ______)\n",
         ]
+        audit = row["machine_audit_verdict"] + (
+            f": {row['machine_findings']}" if row["machine_findings"] else ""
+        )
+        machine.append(
+            f"| {number} | `{row['dataset']}` / `{row['id']}` | {why} | {audit} | "
+            f"**{row['machine_proposed_decision']}** | {row['machine_proposed_reason']} |"
+        )
     lines.append("# Appendix: the whole corpora\n")
     for name in used:
         corpus = corpora[name]
@@ -263,6 +290,7 @@ def write_batch(
             lines.append(f"- `{doc}`: {body}")
         lines.append("")
     (outdir / "review_batch_01.md").write_text("\n".join(lines), encoding="utf-8")
+    (outdir / "review_batch_01_machine.md").write_text("\n".join(machine) + "\n", encoding="utf-8")
 
 
 def main() -> int:

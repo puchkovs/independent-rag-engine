@@ -310,7 +310,9 @@ below 0.45 GiB available.
 - Queue, its review and the bounded stress test: section 2 B.
 - Cross-dataset check: section 3. Review: the first batch of 25 questions is in
   `docs/evidence/v0.2/review_batch_01.md` and `.csv` (accept, edit or reject each; the table is applied
-  with `review_kit.py apply`); all rows are unreviewed until a person decides.
+  with `review_kit.py apply`). It is **blind**: the audit's verdicts and the decisions I propose are kept
+  in `review_batch_01_machine.md`, to be opened after deciding, so that they cannot anchor the reviewer;
+  all rows are unreviewed until a person decides.
 - Baseline retrieval reproduced exactly (hard v2 dev, 53 questions, 0 differences in three modes).
 - The unstable test (`test_the_latency_of_a_question_does_not_include_the_pacing_wait`) failed once under
   load with a total wait of 2.97 s against a threshold of 3.0 s. Cause: the pacer waits for the interval
