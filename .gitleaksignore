@@ -1,3 +1,8 @@
 # A fake credential in a test fixture of the first commit of this change (replaced by a built
 # string in the next one); history is not rewritten, so the finding is acknowledged here.
 b13cccca0def164f973c757f273d32873927289d:tests/e2e/test_llm_e2e_script.py:generic-api-key:30
+
+# A false positive: the per-document SHA-256 table of a baseline summary in the commit that added
+# docs/evidence/v0.2 (the file name "en_password.md" is a document of the public test corpus next to a
+# digest). The table is replaced by one corpus digest in the next commit; history is not rewritten.
+608e8fe48e44e036e905b09add73631297ef50d2:docs/evidence/v0.2/baseline_repro_hard_v2_dev.json:generic-api-key:12

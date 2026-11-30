@@ -5,7 +5,9 @@ used to get ``503 E_RESOURCE_GATE`` for the second. This wrapper serves the call
 arrival order and bounds both sides of the wait:
 
 * **size**: at most ``max_waiting`` calls wait; the next one is refused at once;
-* **time**: a call that waited ``max_wait_s`` without a turn is refused.
+* **time**: a call that waited ``max_wait_s`` without a turn is refused;
+* **a stuck model**: a turn that finds the model still busy with an abandoned call waits
+  ``idle_wait_s`` for it and is then refused (``model_busy``); it never starts a second inference.
 
 Both refusals are the retryable ``E_RESOURCE_GATE`` (HTTP 503) with the reason in the context, so
 the public error contract does not change. A caller that is cancelled while it waits leaves the
@@ -47,23 +49,33 @@ class QueueStats:
     served: int
     refused_full: int
     refused_timeout: int
+    refused_busy: int = 0
 
 
 class BoundedEmbedder:
     """``EmbeddingProvider`` that admits one call at a time and queues a bounded number more."""
 
-    def __init__(self, inner: EmbeddingProvider, *, max_waiting: int, max_wait_s: float) -> None:
-        if max_waiting < 0 or max_wait_s <= 0:
+    def __init__(
+        self,
+        inner: EmbeddingProvider,
+        *,
+        max_waiting: int,
+        max_wait_s: float,
+        idle_wait_s: float = 30.0,
+    ) -> None:
+        if max_waiting < 0 or max_wait_s <= 0 or idle_wait_s <= 0:
             raise RagError(ErrorCode.E_CONFIG_INVALID, "embedding queue limits are invalid")
         self._inner = inner
         self._max_waiting = max_waiting
         self._max_wait_s = max_wait_s
+        self._idle_wait_s = idle_wait_s
         self._lock = threading.Lock()
         self._busy = False
         self._queue: deque[_Waiter] = deque()
         self._served = 0
         self._refused_full = 0
         self._refused_timeout = 0
+        self._refused_busy = 0
 
     # ------------------------------------------------------------------ the provider port
 
@@ -93,6 +105,7 @@ class BoundedEmbedder:
                 self._served,
                 self._refused_full,
                 self._refused_timeout,
+                self._refused_busy,
             )
 
     # ------------------------------------------------------------------------- the queue
@@ -108,10 +121,19 @@ class BoundedEmbedder:
         return await asyncio.shield(task)
 
     async def _serve(self, call: Callable[[], Awaitable[Vectors]]) -> Vectors:
-        # An earlier caller whose loop ended cannot have stopped its inference: let it finish.
-        idle: Callable[[], Awaitable[None]] | None = getattr(self._inner, "wait_idle", None)
-        if idle is not None:
-            await idle()
+        # An earlier caller whose loop ended cannot have stopped its inference: let it finish, but
+        # only for ``idle_wait_s``. If it has not, refuse; starting a second inference while the
+        # first is still inside the model is never an option, so the refusal is the only way out.
+        idle: Callable[[float], Awaitable[bool]] | None = getattr(self._inner, "wait_idle", None)
+        if idle is not None and not await idle(self._idle_wait_s):
+            with self._lock:
+                self._refused_busy += 1
+            raise RagError(
+                ErrorCode.E_RESOURCE_GATE,
+                "the embedding model is still busy with an abandoned call; retry shortly",
+                retryable=True,
+                context={"reason": "model_busy", "waited_s": self._idle_wait_s},
+            )
         return await call()
 
     def _enter(self) -> _Waiter | None:

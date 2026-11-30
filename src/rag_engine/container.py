@@ -176,7 +176,10 @@ def build_embedding(settings: EmbeddingSettings, clock: Clock) -> BuiltEmbedding
     serving: EmbeddingProvider = provider
     if settings.provider == "onnx":  # an in-process model runs one inference at a time
         serving = BoundedEmbedder(
-            provider, max_waiting=settings.queue_max_waiting, max_wait_s=settings.queue_max_wait_s
+            provider,
+            max_waiting=settings.queue_max_waiting,
+            max_wait_s=settings.queue_max_wait_s,
+            idle_wait_s=settings.queue_idle_wait_s,
         )
     return BuiltEmbedding(model, provider, serving)
 

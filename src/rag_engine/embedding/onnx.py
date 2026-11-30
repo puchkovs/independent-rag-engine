@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import gc
 import hashlib
 import importlib
 import threading
+import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -205,17 +205,21 @@ class OnnxEmbedder:
     async def embed_query(self, text: str) -> Vectors:
         return await self.embed_documents([text])
 
-    async def wait_idle(self) -> None:
-        """Return once no inference is running in the model.
+    async def wait_idle(self, timeout_s: float | None = None) -> bool:
+        """Wait until no inference runs in the model; ``False`` if ``timeout_s`` ran out first.
 
         A caller that was cancelled, or whose event loop ended, cannot stop the inference it
         started: the worker thread stays inside the model until it is done. A queue in front of
         this adapter calls this before it starts the next inference, so that one never overlaps it.
+        Running out of time only reports it: the caller must then refuse, never start another
+        inference, because the first one has not physically ended.
         """
-        active = self._active
-        if active is not None and not active.done():
-            with contextlib.suppress(Exception):  # its own caller has gone; the outcome is not ours
-                await asyncio.shield(asyncio.wrap_future(active))
+        deadline = None if timeout_s is None else time.monotonic() + timeout_s
+        while (active := self._active) is not None and not active.done():
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(0.005)
+        return True
 
     def close(self) -> None:
         """End of use: stop the worker and drop the model, so a scope that ends gives its memory

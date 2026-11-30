@@ -331,3 +331,59 @@ def test_a_loop_that_ends_mid_inference_does_not_let_the_next_call_overlap_or_fa
     assert MeasuringBackend.inside == 1
     assert asyncio.run(queued.embed_query("y")).shape == (1, 4)  # waits for the thread, then runs
     assert MeasuringBackend.peak == 1 and MeasuringBackend.inside == 0
+
+
+class HungBackend(MeasuringBackend):
+    """A model that does not come back until the test lets it."""
+
+    let_go = threading.Event()
+
+    def embed(
+        self, documents: Sequence[str], *, batch_size: int, parallel: int | None
+    ) -> Iterable[np.ndarray]:
+        cls = MeasuringBackend
+        with cls.guard:
+            cls.inside += 1
+            cls.peak = max(cls.peak, cls.inside)
+        try:
+            assert self.let_go.wait(timeout=10)
+        finally:
+            with cls.guard:
+                cls.inside -= 1
+        return FakeBackend.embed(self, documents, batch_size=batch_size, parallel=parallel)
+
+
+def test_a_hung_inference_is_a_bounded_refusal_and_never_a_second_inference(
+    tmp_path: Path, fake_fastembed: type[FakeBackend]
+) -> None:
+    """The caller's loop ends while the model hangs: later calls wait a little, are refused with a
+    named reason, and the thread count inside the model never exceeds one; once it returns, service
+    resumes."""
+    MeasuringBackend.inside = MeasuringBackend.peak = 0
+    HungBackend.let_go.clear()
+    provider, _ = embedder(tmp_path)
+    provider._backend = HungBackend()
+    queued = BoundedEmbedder(provider, max_waiting=8, max_wait_s=5.0, idle_wait_s=0.2)
+
+    async def abandoned() -> None:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(queued.embed_query("hung"), 0.1)
+
+    asyncio.run(abandoned())
+    assert MeasuringBackend.inside == 1
+
+    async def three() -> list[object]:
+        return await asyncio.gather(
+            *(queued.embed_query(f"q{i}") for i in range(3)), return_exceptions=True
+        )
+
+    started = time.monotonic()
+    refused = asyncio.run(three())
+    assert time.monotonic() - started < 3  # bounded: three calls in turn, 0.2 s each
+    assert all(isinstance(r, RagError) and r.context["reason"] == "model_busy" for r in refused)
+    assert all(r.retryable for r in refused if isinstance(r, RagError))
+    assert MeasuringBackend.peak == 1 and MeasuringBackend.inside == 1
+    HungBackend.let_go.set()
+    time.sleep(0.1)
+    assert asyncio.run(queued.embed_query("after")).shape == (1, 4)
+    assert MeasuringBackend.peak == 1 and queued.stats().refused_busy == 3

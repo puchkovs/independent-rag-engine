@@ -363,3 +363,30 @@ def test_a_provider_that_serves_requests_concurrently_is_not_queued() -> None:
     built = container.build_embedding(embedding_settings("ollama"), SystemClock())
     assert built.serving is built.provider
     asyncio.run(built.aclose())
+
+
+def test_a_model_still_busy_with_an_abandoned_call_is_refused_never_called_twice() -> None:
+    class Busy(Gated):
+        busy = True
+
+        async def wait_idle(self, timeout_s: float) -> bool:
+            if self.busy:
+                await asyncio.sleep(min(timeout_s, 0.01))
+                return False
+            return True
+
+    async def scenario() -> None:
+        inner = Busy()
+        bounded = BoundedEmbedder(inner, max_waiting=2, max_wait_s=5.0, idle_wait_s=0.05)
+        with pytest.raises(RagError) as refused:
+            await bounded.embed_query("a")
+        error = refused.value
+        assert error.code is ErrorCode.E_RESOURCE_GATE and error.retryable
+        assert error.context["reason"] == "model_busy"
+        assert inner.started == [] and inner.active == 0  # the provider was never reached
+        assert bounded.stats().refused_busy == 1 and not bounded.stats().running  # the turn is free
+        inner.busy = False
+        inner.open("b")
+        assert (await bounded.embed_query("b")).shape == (1, 16)
+
+    asyncio.run(scenario())
