@@ -1,0 +1,171 @@
+{
+ "datasets": {
+  "retrieval-hard@v2": "87f708f7b1fc1b999e99590ffc8036d555334101caa2ef8bcc1696ad9e9786c9",
+  "retrieval-mini@v2": "ed102e22124f80a732200ef97a7d298c7b65f8c9ef498914f307372bd18c4ca2",
+  "gate-heldout@v2": "2a611e88b37668471bb0a24cc7e55d992557d7b10e0ef67a1667581985bf37d4"
+ },
+ "roles": {
+  "retrieval-hard@v2/dev": {
+   "questions": 68,
+   "unanswerable": 15
+  },
+  "retrieval-hard@v2/test": {
+   "questions": 73,
+   "unanswerable": 15
+  },
+  "retrieval-mini@v2/dev": {
+   "questions": 28,
+   "unanswerable": 6
+  },
+  "retrieval-mini@v2/test": {
+   "questions": 16,
+   "unanswerable": 2
+  },
+  "gate-heldout@v2/test": {
+   "questions": 136,
+   "unanswerable": 40
+  }
+ },
+ "counts": {
+  "near_repeat/note": 7,
+  "exact_repeat/problem": 4,
+  "exact_repeat/note": 4
+ },
+ "findings": [
+  {
+   "kind": "near_repeat",
+   "severity": "note",
+   "items": [
+    "retrieval-hard@v2:en_db_backup-2-same",
+    "retrieval-hard@v2:en_laptop_backup-2-same"
+   ],
+   "detail": "words 0.71, trigrams 0.49; retrieval-hard@v2/dev vs retrieval-hard@v2/dev"
+  },
+  {
+   "kind": "near_repeat",
+   "severity": "note",
+   "items": [
+    "retrieval-hard@v2:en_vacation_v1-1-same",
+    "retrieval-hard@v2:en_vacation_v2-1-same"
+   ],
+   "detail": "words 0.80, trigrams 0.70; retrieval-hard@v2/dev vs retrieval-hard@v2/dev"
+  },
+  {
+   "kind": "near_repeat",
+   "severity": "note",
+   "items": [
+    "retrieval-hard@v2:en_remote_2023-1-same",
+    "retrieval-hard@v2:conflicting-8"
+   ],
+   "detail": "words 0.73, trigrams 0.66; retrieval-hard@v2/test vs retrieval-hard@v2/test"
+  },
+  {
+   "kind": "near_repeat",
+   "severity": "note",
+   "items": [
+    "retrieval-hard@v2:en_remote_2024-1-same",
+    "retrieval-hard@v2:conflicting-8"
+   ],
+   "detail": "words 0.90, trigrams 0.87; retrieval-hard@v2/test vs retrieval-hard@v2/test"
+  },
+  {
+   "kind": "exact_repeat",
+   "severity": "problem",
+   "items": [
+    "retrieval-hard@v2:no-answer-6",
+    "gate-heldout@v2:absent-6"
+   ],
+   "detail": "words 1.00, trigrams 1.00; retrieval-hard@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "exact_repeat",
+   "severity": "problem",
+   "items": [
+    "retrieval-hard@v2:no-answer-10",
+    "gate-heldout@v2:absent-5"
+   ],
+   "detail": "words 1.00, trigrams 1.00; retrieval-hard@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "exact_repeat",
+   "severity": "problem",
+   "items": [
+    "retrieval-hard@v2:no-answer-18",
+    "retrieval-mini@v2:ru-n1"
+   ],
+   "detail": "words 1.00, trigrams 1.00; retrieval-hard@v2/test vs retrieval-mini@v2/dev"
+  },
+  {
+   "kind": "exact_repeat",
+   "severity": "problem",
+   "items": [
+    "retrieval-hard@v2:no-answer-22",
+    "gate-heldout@v2:near-miss-15"
+   ],
+   "detail": "words 1.00, trigrams 1.00; retrieval-hard@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "near_repeat",
+   "severity": "note",
+   "items": [
+    "gate-heldout@v2:en_cafeteria-2-cross",
+    "gate-heldout@v2:ru_cafe-2-same"
+   ],
+   "detail": "words 0.60, trigrams 0.81; gate-heldout@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "near_repeat",
+   "severity": "note",
+   "items": [
+    "gate-heldout@v2:en_gym-2-cross",
+    "gate-heldout@v2:ru_sport-2-same"
+   ],
+   "detail": "words 0.83, trigrams 0.66; gate-heldout@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "exact_repeat",
+   "severity": "note",
+   "items": [
+    "gate-heldout@v2:en_library-2-cross",
+    "gate-heldout@v2:ru_library-2-same"
+   ],
+   "detail": "words 1.00, trigrams 1.00; gate-heldout@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "near_repeat",
+   "severity": "note",
+   "items": [
+    "gate-heldout@v2:en_laptop_refresh-1-cross",
+    "gate-heldout@v2:ru_laptop-1-same"
+   ],
+   "detail": "words 0.80, trigrams 0.67; gate-heldout@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "exact_repeat",
+   "severity": "note",
+   "items": [
+    "gate-heldout@v2:en_phones-1-cross",
+    "gate-heldout@v2:ru_phone-1-same"
+   ],
+   "detail": "words 1.00, trigrams 1.00; gate-heldout@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "exact_repeat",
+   "severity": "note",
+   "items": [
+    "gate-heldout@v2:en_audit-1-cross",
+    "gate-heldout@v2:ru_audit-1-same"
+   ],
+   "detail": "words 1.00, trigrams 1.00; gate-heldout@v2/test vs gate-heldout@v2/test"
+  },
+  {
+   "kind": "exact_repeat",
+   "severity": "note",
+   "items": [
+    "gate-heldout@v2:en_mentoring-2-cross",
+    "gate-heldout@v2:ru_mentor-2-same"
+   ],
+   "detail": "words 1.00, trigrams 1.00; gate-heldout@v2/test vs gate-heldout@v2/test"
+  }
+ ]
+}

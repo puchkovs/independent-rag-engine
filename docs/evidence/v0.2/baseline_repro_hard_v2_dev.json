@@ -1,0 +1,99 @@
+{
+ "what": "Retrieval baseline on retrieval-hard@v2, dev split, 53 answerable questions, reproduced 2026-11-30 against the stored 2026-11-28 run",
+ "manifest": {
+  "candidate_k": 40,
+  "corpus_sha256": {
+   "en_db_backup.md": "2511b0cab8901f4c2e8c0d2fd09cea0d4ba33d93f94640c43f41223d1af871c4",
+   "en_incident.md": "f08c443c2f7a2ad87098398523e45c471cc632e8645ff3792a3dc38859d428c4",
+   "en_laptop_backup.md": "b8cf0c83990d56b8a27533b51ead0a32a238f37fcf20b98611d44c9c8430d787",
+   "en_meals.md": "b20a0f55aca6a92c1ce4e822e9fa777b02fba8d08f5d40fffdedd290fb12a37d",
+   "en_onboarding.md": "c3e8cfd291db22b6cb57d2dabea48e80e6a57659a52cc2e3e94442ac0c635e28",
+   "en_parking.md": "27788c5925eb613fa8e36a42cd3481d0279117891838c250b3ad9c250c6dc160",
+   "en_password.md": "91813fcb1b14520488f2204628d2554d7aaefafb85e266b9c71068714440187f",
+   "en_release.md": "50bec665c35d03cd8837a06e899d2c3ed9435ee75d69feaa1822ec3bb473923f",
+   "en_remote_2023.md": "661506e6c1bf33301a19195aa120f60378013ee25e7f9a1744eb2a907dd25329",
+   "en_remote_2024.md": "b4ea0a16745b51b25a0c39169c4b03f71e15aecc9124de313858f823877fa673",
+   "en_travel.md": "1c4078b9f12a0510edf3b486f2271e3d6527990f9a14f10c470f5595a7da62bf",
+   "en_vacation_v1.md": "c1386f137a757587f0eb25803d0702e37ed5ac3c49d45b2493425f71d413342f",
+   "en_vacation_v2.md": "d9d64600d3afc8ad4a5983b409220f296269a05a1be0060b789f1257d71250db",
+   "en_vpn.md": "f981ef9e4da15299f77932509c897088cd34620ca2ccd830280f0a67e50df4a5",
+   "ru_data.md": "a2941ec52df09eb77e1aae90fb4220dcb6d6502e06f5981043ff697e9b502ca5",
+   "ru_it.md": "ff0af63bce00c97759ea80956c084787661916380e192e027576ebe35919a953",
+   "ru_kitchen.md": "9cb5bd915cb7cc7b0359742820d99c19fac897a0815cf604ee1f62dbad7bcbbf",
+   "ru_mail_backup.md": "2dfcdd8c61060a99692c878f8a0f2dc3bc8c02de9529a31b6a96a5e3fd37d3f3",
+   "ru_office_hours.md": "564ed3e17243bd198685626bb8e06a40f569fb3d94a4505a3b0d9056d80ad7fb",
+   "ru_pass.md": "b927bbb541df358b6f4a0ba88923baacae352ff1a2cc576e8388f8f36f515fc8",
+   "ru_purchase.md": "a2e9a4706e226cec47a41a3ef6349dffd89431ebd6bd719dcb4437a3866d09e7",
+   "ru_release.md": "ac5c37d3d072b65831bfcb9d2cf2092604b308325b5b6d41db3506b278b3bd75",
+   "ru_remote.md": "9bb43a171da9a33ac8af3016b383b91a5489030fa7aa632474f832e8a4fc5964",
+   "ru_sick.md": "7f48cf0d7bdacaae2f9690a3c34108f27faae7c08f50070febbfdccf24244d87",
+   "ru_training.md": "59d2905932bf9883049d4cec086fcfe5439e325f577aa2723bced645a2597bd3",
+   "ru_travel.md": "3dcd06fe13c445aead144a0773d8b4c80d99eddc9b324eaa915ed17162f41b2d"
+  },
+  "dataset": "retrieval-hard@v2",
+  "dataset_sha256": "87f708f7b1fc1b999e99590ffc8036d555334101caa2ef8bcc1696ad9e9786c9",
+  "embedding_model": "onnx/intfloat/multilingual-e5-small@993fbd1e9c024ac22ba8afc5edee0c744596630e461e0e214e689f0abe8da44b#d384:l2:f1529947",
+  "exploratory": true,
+  "index_generation": 26,
+  "peak_rss_mib": 1303.0,
+  "questions": 53,
+  "reviewed_questions_in_dataset": 0,
+  "seed": 2281113847,
+  "split": "dev",
+  "test_reads": null,
+  "top_k": 10
+ },
+ "modes": {
+  "dense": {
+   "questions": 53,
+   "per_question_metric_differences_from_stored_run": 0,
+   "hit@1": 0.698,
+   "hit@5": 0.925,
+   "mrr@10": 0.788,
+   "ndcg@10": 0.826,
+   "evidence@5": 0.915,
+   "stage_latency_ms_p50": {
+    "dense": 15.4,
+    "diversity": 1.5,
+    "filter": 0.0,
+    "fuse": 0.1,
+    "lexical": 0.0,
+    "query": 0.1
+   }
+  },
+  "hybrid": {
+   "questions": 53,
+   "per_question_metric_differences_from_stored_run": 0,
+   "hit@1": 0.528,
+   "hit@5": 0.642,
+   "mrr@10": 0.581,
+   "ndcg@10": 0.625,
+   "evidence@5": 0.632,
+   "stage_latency_ms_p50": {
+    "dense": 14.4,
+    "diversity": 1.1,
+    "filter": 0.0,
+    "fuse": 0.1,
+    "lexical": 1.6,
+    "query": 0.0
+   }
+  },
+  "lexical": {
+   "questions": 53,
+   "per_question_metric_differences_from_stored_run": 0,
+   "hit@1": 0.528,
+   "hit@5": 0.528,
+   "mrr@10": 0.528,
+   "ndcg@10": 0.521,
+   "evidence@5": 0.519,
+   "stage_latency_ms_p50": {
+    "dense": 0.0,
+    "diversity": 0.8,
+    "filter": 0.0,
+    "fuse": 0.0,
+    "lexical": 1.2,
+    "query": 0.1
+   }
+  }
+ }
+}

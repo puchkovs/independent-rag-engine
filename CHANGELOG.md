@@ -5,7 +5,34 @@ project until a release is cut.
 
 ## [Unreleased]
 
-Nothing yet.
+Work towards 0.2.0 (plan and acceptance criteria: [docs/V0_2_PLAN.md](docs/V0_2_PLAN.md)). Nothing here is
+released and no v0.2.0 criterion is claimed as met.
+
+### Added
+- A bounded queue in front of each in-process (ONNX) embedding model instance (`embedding/bounded.py`, `[embedding] queue_max_waiting`,
+  `queue_max_wait_s`). Simultaneous searches wait their turn instead of failing: on the real E5 model three
+  simultaneous queries gave 1 served and 2 refused before and 3 served after; twelve gave 9 served and 3
+  `queue_full` refusals, with a flat resident memory. Refusals are the retryable `503 E_RESOURCE_GATE` with
+  `Retry-After` and a `context.reason`; the error code and HTTP status are unchanged.
+- `eval/scripts/dataset_crosscheck.py`: repeats, conflicting labels and leakage between the evaluation sets.
+  It found that 3 of the 40 unanswerable questions of `gate-heldout@v2` are word for word in the already read
+  `retrieval-hard@v2` test split, and one more is in `retrieval-mini@v2` dev.
+- `eval/scripts/review_pack.py`: one table of all 321 questions for a person to review, with `machine_*`
+  columns kept apart from the reviewer's; it is applied with the existing `review_kit.py apply`.
+
+### Fixed
+- The documented `Retry-After` for a refused concurrent search was not sent (the refusal was not marked
+  retryable); queue refusals are, on `/v1/search` and on `/v1/answers` (the answer path had no header).
+- A call that started after its predecessor's event loop had ended mid-inference (the command line runs one
+  loop per call) was refused by the ONNX adapter: the queue now waits for the model to be idle
+  (`OnnxEmbedder.wait_idle`), so two inferences never overlap.
+- `test_the_latency_of_a_question_does_not_include_the_pacing_wait` depended on the speed of the machine
+  (the pacer waits less when a question is slow); it now uses one virtual clock and asserts exact values.
+
+### Evidence
+- `docs/evidence/v0.2/`: bursts and bounded stress runs of the queue on the real E5 model, the retrieval
+  baseline reproduction, the cross-dataset check and the first review batch, with the commands to
+  reproduce them. `docs/V0_2_PLAN.md` states what each does and does not show.
 
 ## [0.1.0] - 2026-11-29 (Alpha, pre-release)
 
