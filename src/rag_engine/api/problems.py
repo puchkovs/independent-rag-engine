@@ -114,9 +114,14 @@ def problem(
     )
 
 
+def retry_headers(status: int, retryable: bool) -> dict[str, str] | None:
+    """``Retry-After`` for a retryable 503, so every route that refuses for load says it alike."""
+    return {"Retry-After": "1"} if retryable and status == 503 else None
+
+
 def rag_problem(request: Request, error: RagError) -> JSONResponse:
     status = status_for(error.code)
-    headers = {"Retry-After": "1"} if error.retryable and status == 503 else None
+    headers = retry_headers(status, error.retryable)
     context = None if error.category.value == "internal" else error.to_dict()["context"]
     return problem(
         request,

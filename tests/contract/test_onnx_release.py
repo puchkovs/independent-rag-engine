@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
+import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -21,6 +23,7 @@ import numpy as np
 import pytest
 
 from rag_engine.domain import ErrorCode, RagError
+from rag_engine.embedding.bounded import BoundedEmbedder
 from rag_engine.embedding.cross_encoder import OnnxCrossEncoder
 from rag_engine.embedding.onnx import OnnxEmbedder, model_directory_digest
 from rag_engine.ports import Candidate, RerankBudget
@@ -228,6 +231,103 @@ def test_closing_the_built_embedding_releases_and_trims(
     monkeypatch.setattr(container, "trim_heap", count)
     provider, _ = embedder(tmp_path)
     asyncio.run(provider.embed_query("one"))
-    built = container.BuiltEmbedding(provider._model, provider)
+    built = container.BuiltEmbedding(provider._model, provider, provider)
     asyncio.run(built.aclose())
     assert provider._backend is None and trimmed == [1]
+
+
+class SlowBackend(FakeBackend):
+    """A model that takes a while per call, so that simultaneous callers really overlap."""
+
+    def embed(
+        self, documents: Sequence[str], *, batch_size: int, parallel: int | None
+    ) -> Iterable[np.ndarray]:
+        time.sleep(0.15)
+        return super().embed(documents, batch_size=batch_size, parallel=parallel)
+
+
+def test_simultaneous_queries_are_refused_by_the_bare_adapter_and_served_through_the_queue(
+    tmp_path: Path, fake_fastembed: type[FakeBackend]
+) -> None:
+    """The hard soak's 240 refusals: three searches at once, one served and two ``503``."""
+    provider, _ = embedder(tmp_path)
+    provider._backend = SlowBackend()
+
+    async def three(target: OnnxEmbedder | BoundedEmbedder) -> list[object]:
+        return await asyncio.gather(
+            *(target.embed_query(f"query {i}") for i in range(3)), return_exceptions=True
+        )
+
+    bare = asyncio.run(three(provider))
+    refused = [r for r in bare if isinstance(r, RagError)]
+    assert refused and all(r.code is ErrorCode.E_RESOURCE_GATE for r in refused)
+    time.sleep(0.3)  # let the one inference that was running finish
+
+    queued = BoundedEmbedder(provider, max_waiting=8, max_wait_s=5.0)
+    served = asyncio.run(three(queued))
+    assert all(isinstance(r, np.ndarray) and r.shape == (1, 4) for r in served)
+    assert queued.stats().served == 3 and queued.stats().refused_full == 0
+
+
+class MeasuringBackend(FakeBackend):
+    """Counts the threads that are inside the model at once, as the hardware sees them."""
+
+    guard = threading.Lock()
+    inside = 0
+    peak = 0
+
+    def embed(
+        self, documents: Sequence[str], *, batch_size: int, parallel: int | None
+    ) -> Iterable[np.ndarray]:
+        cls = type(self)
+        with cls.guard:
+            cls.inside += 1
+            cls.peak = max(cls.peak, cls.inside)
+        time.sleep(0.2)
+        with cls.guard:
+            cls.inside -= 1
+        return super().embed(documents, batch_size=batch_size, parallel=parallel)
+
+
+@pytest.fixture
+def measured(
+    tmp_path: Path, fake_fastembed: type[FakeBackend]
+) -> tuple[OnnxEmbedder, BoundedEmbedder]:
+    MeasuringBackend.inside = MeasuringBackend.peak = 0
+    provider, _ = embedder(tmp_path)
+    provider._backend = MeasuringBackend()
+    return provider, BoundedEmbedder(provider, max_waiting=8, max_wait_s=5.0)
+
+
+def test_cancelling_a_running_call_never_overlaps_the_next_inference(
+    measured: tuple[OnnxEmbedder, BoundedEmbedder],
+) -> None:
+    _, queued = measured
+
+    async def scenario() -> list[object]:
+        first = asyncio.create_task(queued.embed_query("a"))
+        await asyncio.sleep(0.05)  # the thread is inside the model
+        first.cancel()
+        return await asyncio.gather(
+            *(queued.embed_query(f"q{i}") for i in range(3)), return_exceptions=True
+        )
+
+    results = asyncio.run(scenario())
+    assert all(isinstance(r, np.ndarray) for r in results), results
+    assert MeasuringBackend.peak == 1 and MeasuringBackend.inside == 0
+
+
+def test_a_loop_that_ends_mid_inference_does_not_let_the_next_call_overlap_or_fail(
+    measured: tuple[OnnxEmbedder, BoundedEmbedder],
+) -> None:
+    """The command line runs one short loop per call: the first may end while the model is busy."""
+    _, queued = measured
+
+    async def abandoned() -> None:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(queued.embed_query("x"), 0.05)
+
+    asyncio.run(abandoned())  # the loop ends, the worker thread is still inside the model
+    assert MeasuringBackend.inside == 1
+    assert asyncio.run(queued.embed_query("y")).shape == (1, 4)  # waits for the thread, then runs
+    assert MeasuringBackend.peak == 1 and MeasuringBackend.inside == 0

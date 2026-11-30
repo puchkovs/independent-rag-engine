@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from rag_engine.api import schemas
-from rag_engine.api.problems import problem, status_for
+from rag_engine.api.problems import problem, retry_headers, status_for
 from rag_engine.api.routes_manage import state_of
 from rag_engine.api.state import ApiState, QueryBackend
 from rag_engine.domain import (
@@ -144,6 +144,7 @@ def build_router() -> APIRouter:
                 error.message,
                 category="provider",
                 retryable=error.retryable,
+                headers=retry_headers(status_for(code), error.retryable),
                 context={"stage": error.stage},
             )
         return answer_to_dict(

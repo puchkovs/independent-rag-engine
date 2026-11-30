@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import hashlib
 import importlib
@@ -203,6 +204,18 @@ class OnnxEmbedder:
 
     async def embed_query(self, text: str) -> Vectors:
         return await self.embed_documents([text])
+
+    async def wait_idle(self) -> None:
+        """Return once no inference is running in the model.
+
+        A caller that was cancelled, or whose event loop ended, cannot stop the inference it
+        started: the worker thread stays inside the model until it is done. A queue in front of
+        this adapter calls this before it starts the next inference, so that one never overlaps it.
+        """
+        active = self._active
+        if active is not None and not active.done():
+            with contextlib.suppress(Exception):  # its own caller has gone; the outcome is not ours
+                await asyncio.shield(asyncio.wrap_future(active))
 
     def close(self) -> None:
         """End of use: stop the worker and drop the model, so a scope that ends gives its memory

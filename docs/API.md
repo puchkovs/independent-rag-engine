@@ -51,10 +51,18 @@ Every error is `application/problem+json` (RFC 9457):
 `E_METHOD_NOT_ALLOWED`, `E_BODY_TOO_LARGE`, `E_IDEMPOTENCY_CONFLICT`, `E_INTERNAL`. Every response
 carries `X-Request-ID`, the same id the logs use.
 
-**Simultaneous queries.** With the ONNX embedding provider one query is embedded at a time. A search or
-answer that arrives while another is being embedded is refused with `503`, the code `E_RESOURCE_GATE`
-and `Retry-After: 1`; a client should retry. This keeps memory bounded on a small machine; it is not an
-error of the request. (Providers that serve requests concurrently, such as Ollama, do not have it.)
+**Simultaneous queries.** The in-process ONNX embedding model embeds one text batch at a time, so a bounded
+queue sits in front of it (`[embedding] queue_max_waiting`, default 8, and `queue_max_wait_s`, default 30;
+providers that serve requests concurrently, such as Ollama, are used as they are). A search or
+answer that arrives while another is being embedded **waits its turn**, in arrival order. It is refused only
+when the queue is full or its wait ran out: `503`, the code `E_RESOURCE_GATE`, `retryable: true`,
+`Retry-After: 1` and `context.reason` of `queue_full` or `queue_timeout`; a client should retry. A client
+that disconnects while waiting leaves the queue at once. The bounds keep memory and latency predictable on a
+small machine; the refusal is not an error of the request. Before 0.2.0 there was no queue: the second of two
+simultaneous searches was refused at once, and that refusal carried `retryable: false` and no `Retry-After`
+although this page said otherwise. The queue belongs to one embedder instance: searches share one, while a
+server that also indexes loads a second instance of the model for the indexing worker (see
+[TESTING.md](TESTING.md)), which has its own queue; the two do not wait for each other.
 
 ## Endpoints
 
