@@ -90,7 +90,7 @@ error code.
 
 *Acceptance.* (1) no overlap of two calls ever reaches the provider; (2) the queue size and the wait are
 bounded and configurable; (3) cancellation leaves no stuck turn; (4) overload is a documented, retryable
-503; (5) the hard soak (10 min, 3 clients, concurrent indexing) still passes its eight criteria, with
+503; (5) the hard soak (10 min, 3 clients, concurrent indexing) still passes its criteria, with
 refusals falling from 240 of 360 to those the bounds allow.
 
 *Verification (review of 2026-11-30).*
@@ -114,9 +114,13 @@ refusals falling from 240 of 360 to those the bounds allow.
   at any time**, none left inside at the end, queue empty and idle at the end, RSS 1.1 GiB flat (peak
   1141 and 1136 MiB; start to end -27 and -11 MiB), 11 threads and 10 descriptors at the start, the
   maximum and the end; the queue held at most 5 and 8 waiting.
-- **This does not replace the system soak** (HTTP server, concurrent indexing, 10 minutes, eight
-  criteria). A shortened soak was attempted and refused by the project's own memory gate (2.37 GiB
-  available, 2.5 needed); it was not loosened. Acceptance criterion 5 stays **not verified**.
+- **System soak, search only** (`soak.py --light --workers 3`, 10 minutes, the real server over HTTP):
+  357 requests, all served, 0 refused, nine of nine criteria passed (`docs/TESTING.md`, evidence in
+  `docs/evidence/v0.2/soak_queue_light_3_clients.json`). The standard profile (2.5 GiB) was refused at 2.37
+  GiB and not loosened; the `--light` profile has its own, derived threshold (2.0 GiB), records itself in
+  the report and changes nothing about the check. **Still not verified:** the variant with concurrent
+  indexing (`--churn-every`, needs 3.2 GiB with `--light`), answers, a client that closes its connection
+  while waiting, overload beyond the places through HTTP, runs longer than ten minutes.
 
 *Risks that remain.* (1) A caller's cancellation never interrupts the model: a cancelled call still costs
 its inference time, and a client that cancels in a loop wastes capacity (bounded by the queue). (2) The
@@ -187,8 +191,8 @@ reading is kept and said.
 | **Exact repeats inside one set** (fact, noted) | in `gate-heldout@v2` the Russian question of an English-document twin equals the Russian question of the Russian-document twin | `en_library-2-cross`/`ru_library-2-same`, `en_phones-1-cross`/`ru_phone-1-same`, `en_audit-1-cross`/`ru_audit-1-same`, `en_mentoring-2-cross`/`ru_mentor-2-same`; they make the effective sample smaller than its count |
 | **Conflicting labels** (fact) | same or near-identical text labelled differently | none |
 | **Near repeats** (fact, noted) | 7, all inside one set: hard negatives that differ by design, and English and Russian twins | noted |
-| **Machine suspicions** (an opinion, not a finding) | `hard` + `mini`: 15 doubtful, 0 incorrect; `gate-heldout`: 36 doubtful and 6 "incorrect" (all "an absent term occurs") | to be decided by the reviewer; in the pilot all 6 flagged unanswerable questions look right to me after reading the whole corpus; I changed no label |
-| **Findings from reading the sources** (facts, with the reasoning in the pilot) | (i) `en_release.md` (Tuesday 14:00 UTC) and `ru_release.md` (Thursday 16:00 Moscow time, which is 13:00 UTC) give different schedules; neither names a team, service, region, version or effective date, so this is a probable conflict between current documents about one process, and adding "in UTC" to a question does not remove it. Four time questions are affected (`en_release-1-same`, `en_release-1-cross`, `ru_release-1-same`, `ru_release-1-cross`), two of them labelled by the language of the question. (ii) `en_holidays.md` and `ru_holidays.md` list different closed days with no date in common and without marking either list as complete: they are compatible, not contradictory, so `near-miss-11` (26 December) is *answer absent*, not a conflict | to be decided by the reviewer; my earlier proposal to reject `near-miss-11` as ambiguous was wrong and is withdrawn |
+| **Machine suspicions** (an opinion, not a finding) | `hard` + `mini`: 15 doubtful, 0 incorrect; `gate-heldout`: 36 doubtful and 6 "incorrect" (all "an absent term occurs") | to be decided by the reviewer. Machine-proposed only: after reading the whole corpus I would keep the label of all 6 flagged unanswerable questions; I changed no label |
+| **Observations from reading the sources** (the quoted facts are checkable; the readings are **machine-proposed**, none accepted) | (i) `en_release.md` (Tuesday 14:00 UTC) and `ru_release.md` (Thursday 16:00 Moscow time, which is 13:00 UTC) give different schedules, and neither names a team, service, region, version or effective date. Machine reading: a probable conflict between current documents about one process, which adding "in UTC" to a question would not remove. Four time questions are involved (`en_release-1-same`, `en_release-1-cross`, `ru_release-1-same`, `ru_release-1-cross`); two have as gold the document in the question's own language. (ii) `en_holidays.md` and `ru_holidays.md` list different closed days with no date in common and no statement that a list is complete. Machine reading: the lists are compatible, so `near-miss-11` (26 December) would be *answer absent* rather than a conflict | to be decided by the reviewer; an earlier machine proposal to reject `near-miss-11` as ambiguous is withdrawn |
 
 **What the repeats mean with different corpora.** Because the answerability of a question depends on the
 corpus, the same text over another corpus is a different test item: the retrieval, the scores and the
@@ -345,7 +349,8 @@ emptied; what matters is how much RAM is available *without* swapping the workin
 | Job | Needs (project gate) | Today | Suggested mode |
 |---|---|---|---|
 | E5 retrieval, queue tests, audits, calibration on dense | about 1.2 GiB + 1 GiB | runs | as done |
-| System soak with the queue | 2.5 GiB (3.7 with indexing) | refused at 2.37 | run it unattended when the desktop is idle (Chrome and claude-desktop hold about 1.6 GiB resident between them), `--workers 3` without churn first, then with it |
+| System soak with the queue, search only | 2.5 GiB standard, **2.0 GiB `--light`** | `--light` ran (2.2 available); standard refused at 2.37 | done: 357 of 357 served (`TESTING.md`) |
+| System soak with the queue, concurrent indexing | 3.7 GiB standard, 3.2 GiB `--light` | refused | not run; command and requirement in `TESTING.md`; run it in a window when the desktop is idle |
 | Reranker bake-off, reranked gate | 3.5 GiB | refused | the same window; one heavy model at a time |
 | Local Ollama `qwen3.5:4b` | 4.1 GiB and 0.5 GiB free swap | 2.2 and 0 | **point `[llm].base_url` at another machine** that has the memory (nothing in the engine changes), or pull a smaller chat model (a download: needs the owner's yes); neither is done here |
 | Hosted run (Groq or other) | a key in the environment | no key | the owner exports the key for one session; it is read from the environment only |
@@ -359,9 +364,10 @@ below 0.45 GiB available.
 - Queue, its review and the bounded stress test: section 2 B.
 - Cross-dataset check: section 3. Review: the first batch of 25 questions is in
   `docs/evidence/v0.2/review_batch_01.md` and `.csv` (accept, edit or reject each; the table is applied
-  with `review_kit.py apply`). It is **blind**: the audit's verdicts and the decisions I propose are kept
-  in `review_batch_01_machine.md`, to be opened after deciding, so that they cannot anchor the reviewer;
-  all rows are unreviewed until a person decides.
+  with `review_kit.py apply`). The page carries questions, labels and sources only; the audit's verdicts
+  and my proposed decisions (all **machine-proposed**: accept, edit, conflict) are in
+  `review_batch_01_machine.md`. It is not a blind check, since the proposals were shown in the
+  conversation. All rows are unreviewed until a person decides.
 - Baseline retrieval reproduced exactly (hard v2 dev, 53 questions, 0 differences in three modes).
 - The unstable test (`test_the_latency_of_a_question_does_not_include_the_pacing_wait`) failed once under
   load with a total wait of 2.97 s against a threshold of 3.0 s. Cause: the pacer waits for the interval
@@ -372,9 +378,8 @@ below 0.45 GiB available.
 
 ## 7. What needs the owner
 
-1. Decide the questions of `review_start_5.md` (5) or `review_batch_01.md` (25); the page is blind, the
-   machine view `review_batch_01_machine.md` is for afterwards. Nothing is recorded for you: no decision
-   and no time.
+1. Decide the questions of `review_batch_01.md` (25); the machine-proposed decisions are in
+   `review_batch_01_machine.md`. Nothing is recorded for you: no decision and no time.
 2. For `en_release-1-same` and its three siblings: whether the two release schedules are a conflict
    between current documents of one process (the plan assumes it likely, not certain).
 3. After the checked calculation and the pilot: the data option and the release rule of section 2 A,
@@ -385,13 +390,15 @@ below 0.45 GiB available.
 ## 8. What remains, in two separate stages
 
 **Stage 1: accepting the pull request with the queue** (code, tests, tooling; independent of data).
-- Done: CI green on the latest push (five checks), 2286 tests, bounded stress on the real model, cancellation
-  and hung-model tests at the model itself, HTTP contract and `Retry-After`.
+- Done: CI green, 2287 tests, bounded stress on the real model, a ten-minute search soak over HTTP (357 of
+  357 served), cancellation and hung-model tests at the model itself, HTTP contract and `Retry-After`, the
+  total wait bound tested.
 - Open: (a) your code review of the queue and of the small change that records the replaced wording in the
-  review notes; (b) the system soak with the queue (needs 2.5 GiB available, 3.7 with indexing; refused by
-  the project's gate at 2.37), or your decision that the bounded stress is enough for an Alpha; (c) a
-  decision whether to split the pull request (queue, data tooling, plan) before merging; (d) the defaults
-  `queue_max_waiting` 8, `queue_max_wait_s` 30, `queue_idle_wait_s` 30 are reasonable guesses, not tuned.
+  review notes; (b) the soak variant with concurrent indexing (needs 3.2 GiB available with `--light`; command in
+  `TESTING.md`), or your decision that the search soak and the bounded stress are enough for an Alpha; (c) the PR is not split: there is no technical reason (the three parts share no code path, but they
+  share one review and one set of checks, and the description lists them separately); (d) the defaults
+  `queue_max_waiting` 8, `queue_max_wait_s` 30, `queue_idle_wait_s` 30 are **starting defaults, all
+  configurable**, not tuned; the longest refused wait is their sum (60 s) plus the inference.
 - Not part of this stage: Ollama, the reranker, any data work.
 
 **Stage 2: accepting the quality of the sufficiency gate** (data and measurement; does not depend on the

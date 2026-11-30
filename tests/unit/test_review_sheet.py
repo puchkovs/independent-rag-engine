@@ -157,3 +157,18 @@ def test_unclear_decisions_are_refused_rather_than_guessed(
     with pytest.raises(RagError) as info:
         apply_review(data, text, reviewer="Ada", on=date(2026, 12, 1))
     assert info.value.code is ErrorCode.E_CONFIG_INVALID
+
+
+def test_an_edit_keeps_the_reviewers_notes_and_the_replaced_wording() -> None:
+    data = raw(question("q1", question="How long are copies kept?"), question("q2"))
+    decisions = fill(
+        sheet(data),
+        q1={"decision": "edit", "edited_reference_answer": "30 days.", "notes": "narrowed"},
+        q2={"decision": "edit", "edited_question": question("q2")["question"]},  # no real change
+    )
+    updated = apply_review(data, decisions, reviewer="Ada Lovelace", on=date(2026, 12, 1))
+    by_id = {item["id"]: item for item in updated["questions"]}
+    notes = by_id["q1"]["review"]["notes"]
+    assert notes.startswith("narrowed | edited; ") and "reference answer was: " in notes
+    assert "question was:" not in notes  # only what changed is recorded
+    assert by_id["q2"]["review"]["notes"] == ""  # nothing changed, nothing to record

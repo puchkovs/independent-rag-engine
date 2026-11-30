@@ -19,7 +19,8 @@ released and no v0.2.0 criterion is claimed as met.
   `retrieval-hard@v2` test split, and one more is in `retrieval-mini@v2` dev.
 - `eval/scripts/review_pack.py`: one table of all 321 questions for a person to review, with `machine_*`
   columns kept apart from the reviewer's; it is applied with the existing `review_kit.py apply`. The first
-  batch is blind: the machine's findings and proposals are in a separate file.
+  page carries labels and sources only; the machine's findings and proposed decisions (machine-proposed,
+  not accepted) are in a separate file.
 
 ### Fixed
 - The documented `Retry-After` for a refused concurrent search was not sent (the refusal was not marked

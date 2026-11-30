@@ -36,9 +36,15 @@ enabled = false
 # dimension = 1024
 # max_input_tokens = 8192
 # batch_tokens = 4096              # tokens per embedding request
-# queue_max_waiting = 8            # searches/batches that may wait for the model; 0 = none wait
-# queue_max_wait_s = 30            # longest wait for a turn; then a retryable 503 (queue_timeout)
-# queue_idle_wait_s = 30           # longest wait for an abandoned call to leave the model (model_busy)
+# Bounded queue in front of the in-process (onnx) embedder, which runs one inference at a time.
+# The values are starting defaults, not tuned; change them to suit the machine and the clients.
+# queue_max_waiting = 8     # calls that may WAIT for their turn (one more is running); the next is
+#                           #   refused at once, 503 reason queue_full; 0 = nobody waits
+# queue_max_wait_s = 30     # longest wait for a turn; then 503 reason queue_timeout
+# queue_idle_wait_s = 30    # once it has the turn: longest wait for a call whose caller already left
+#                           #   to leave the model; then 503 reason model_busy (no second inference)
+# A call that is refused is refused after at most queue_max_wait_s + queue_idle_wait_s (60 s by
+# default) plus its own inference; the request's own time limit, if shorter, applies first.
 # base_url = "http://127.0.0.1:11434"
 # model_dir = "/path/to/local/onnx/model"
 # ONNX (extra `onnx`): `revision` is the fingerprint of every file in model_dir, not an upstream id:

@@ -120,16 +120,14 @@ def first_batch(rows: list[dict[str, str]]) -> list[tuple[str, dict[str, str]]]:
                 limit -= 1
 
     by_key = sorted(rows, key=lambda r: (r["dataset"], r["id"]))
+    take("same text in another set", [r for r in by_key if r["machine_cross_dataset"]], 8)
     take(
-        "also in another set (word for word)", [r for r in by_key if r["machine_cross_dataset"]], 8
-    )
-    take(
-        "unanswerable question picked by an automatic check on its label",
+        "selected by an automatic check",
         [r for r in by_key if r["machine_audit_verdict"] == "incorrect"],
         6,
     )
     take(
-        "unanswerable question picked by an automatic similarity check",
+        "selected by an automatic check",
         [
             r
             for r in by_key
@@ -138,7 +136,7 @@ def first_batch(rows: list[dict[str, str]]) -> list[tuple[str, dict[str, str]]]:
         4,
     )
     take(
-        "answerable question picked by an automatic check on its evidence",
+        "selected by an automatic check",
         [
             r
             for r in by_key
@@ -195,7 +193,7 @@ START = (
     ("gate_heldout_v2", "near-miss-13"),
     ("retrieval_mini_v2", "en-p7"),
 )
-"""The five to start with: a pair that is word for word in two sets, one question whose label an
+"""The questions put first: a pair that is word for word in two sets, one question whose label an
 automatic check disputed, one that depends on what a document leaves unsaid, and one answerable."""
 _MARKERS = {
     "team / service / system": (
@@ -290,7 +288,7 @@ def _write(
         writer = csv.DictWriter(handle, fieldnames=BLIND, extrasaction="ignore")
         writer.writeheader()
         writer.writerows({"why_here": why, **row} for why, row in entries)
-    lines = [f"# {title}\n", *intro, HOW_TO]
+    lines = [f"# {title}\n", *intro]
     used: list[str] = []
     for number, (why, row) in enumerate(entries, 1):
         if row["dataset"] not in used:
@@ -329,32 +327,29 @@ def write_batch(
     first = [e for k in START for e in enriched if (e[1]["dataset"], e[1]["id"]) == k]
     ordered = first + [e for e in enriched if e not in first]
     intro = [
-        "This page holds the evidence only. **A program's opinions are deliberately not on it** "
-        "(the audit's verdicts and my proposed decisions are in the `_machine` file next to "
-        "it): open that file *after* you have decided, so that it cannot steer you. No question "
-        "here is "
-        "human-reviewed until you decide and `review_kit.py apply` records it under your name. "
-        "*Spent* = the set was already read to make a decision.\n",
+        "This page holds the questions, their labels and their sources only: no recommendation and "
+        "no verdict of the automatic audit. My proposed decisions are in "
+        "`review_batch_01_machine.md`. **This is not a blind check**: you have already been shown "
+        "my proposals for these questions in the conversation; the page only keeps them out of the "
+        "way. Nothing here is human-reviewed until you decide and `review_kit.py apply` records "
+        "it under your name. *Spent* = the set was already read to make a decision. The expected "
+        "answers are the dataset's own labels, which are what you are checking.\n",
         "Decide each with one of:\n",
         *[f"- {option}" for option in OPTIONS],
         "",
-        "Please note the total time yourself if you wish; nothing here records it for you.\n",
+        HOW_TO,
     ]
     _write(
-        outdir, "review_batch_01", f"First review batch (blind): {len(ordered)} questions",
+        outdir, "review_batch_01", f"Review page: {len(ordered)} questions with sources",
         intro, ordered, corpora, facts,
     )  # fmt: skip
-    _write(
-        outdir,
-        "review_start_5",
-        "Start here: 5 questions (blind)",
-        ["The first five of the batch, in the order below.\n", *intro[:-1]],
-        ordered[:5],
-        corpora,
-        facts,
-    )
     machine = [
-        "# Machine view of the first batch (open after deciding)\n",
+        "# Machine proposals for the review page (not decisions)\n",
+        "Every decision here is **machine-proposed**: an opinion of the automatic audit and of my "
+        "reading of the corpora, not a review, and none of it has been accepted. Selection rules: "
+        "same text in another set; an unanswerable question the audit calls wrong on its face; an "
+        "unanswerable question whose nearest passage looks like an answer; an answerable question "
+        "whose evidence the audit doubts. "
         "Everything here is a program's opinion (the automatic audit and my reading of the "
         "corpora) and is **not** a review. The proposals were made from the whole corpus, not "
         "from the "

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -388,5 +389,46 @@ def test_a_model_still_busy_with_an_abandoned_call_is_refused_never_called_twice
         inner.busy = False
         inner.open("b")
         assert (await bounded.embed_query("b")).shape == (1, 16)
+
+    asyncio.run(scenario())
+
+
+def test_a_refused_call_is_held_for_at_most_the_two_waits_together() -> None:
+    """``queue_max_wait_s`` and ``queue_idle_wait_s`` add up (the first for a turn, the second once
+    the turn is held and the model is still busy); the documented bound is their sum."""
+
+    class Stuck(Gated):
+        stuck = False
+
+        async def wait_idle(self, timeout_s: float) -> bool:
+            if not self.stuck:
+                return True
+            await asyncio.sleep(timeout_s)  # never returns early
+            return False
+
+    async def timed(call: asyncio.Future[object] | object) -> tuple[float, RagError]:
+        began = time.monotonic()
+        with pytest.raises(RagError) as refused:
+            await call  # type: ignore[misc]
+        return time.monotonic() - began, refused.value
+
+    async def scenario() -> None:
+        inner = Stuck()
+        bounded = BoundedEmbedder(inner, max_waiting=2, max_wait_s=0.3, idle_wait_s=0.3)
+        holder = asyncio.create_task(bounded.embed_query("h"))
+        await settle()
+        # (1) a turn that never comes: refused by the queue wait alone
+        waited, error = await timed(bounded.embed_query("w1"))
+        assert error.context["reason"] == "queue_timeout" and 0.3 <= waited < 1.5
+        # (2) the turn comes late and the model is still busy: both waits are spent
+        inner.stuck = True
+        late = asyncio.create_task(timed(bounded.embed_query("w2")))
+        await asyncio.sleep(0.2)
+        inner.open("h")  # the holder ends, w2 gets its turn after about 0.2 s
+        await holder
+        total, error = await late
+        assert error.context["reason"] == "model_busy"
+        assert 0.45 <= total < 2.0  # about 0.2 + 0.3: more than either wait alone, within the sum
+        assert inner.started == ["h"]  # the provider was never reached by w1 or w2
 
     asyncio.run(scenario())

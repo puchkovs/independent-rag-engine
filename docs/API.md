@@ -52,19 +52,36 @@ Every error is `application/problem+json` (RFC 9457):
 carries `X-Request-ID`, the same id the logs use.
 
 **Simultaneous queries.** The in-process ONNX embedding model embeds one text batch at a time, so a bounded
-queue sits in front of it (`[embedding] queue_max_waiting`, default 8, and `queue_max_wait_s`, default 30;
-providers that serve requests concurrently, such as Ollama, are used as they are). A search or
-answer that arrives while another is being embedded **waits its turn**, in arrival order. It is refused only
-when the queue is full or its wait ran out: `503`, the code `E_RESOURCE_GATE`, `retryable: true`,
-`Retry-After: 1` and `context.reason` of `queue_full`, `queue_timeout` or `model_busy` (the model is
-still inside a call whose caller has gone, and did not finish within `queue_idle_wait_s`, default 30); a
-client should retry. A client
-that disconnects while waiting leaves the queue at once. The bounds keep memory and latency predictable on a
-small machine; the refusal is not an error of the request. Before 0.2.0 there was no queue: the second of two
-simultaneous searches was refused at once, and that refusal carried `retryable: false` and no `Retry-After`
-although this page said otherwise. The queue belongs to one embedder instance: searches share one, while a
-server that also indexes loads a second instance of the model for the indexing worker (see
-[TESTING.md](TESTING.md)), which has its own queue; the two do not wait for each other.
+queue sits in front of it (providers that serve requests concurrently, such as Ollama, are used as they
+are). Three settings of `[embedding]`, all starting defaults that are **not tuned** and can be changed:
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| `queue_max_waiting` | 8 | calls that may wait for a turn (one more is running); the next is refused at once (`queue_full`); 0 means nobody waits |
+| `queue_max_wait_s` | 30 | longest wait for a turn; then `queue_timeout` |
+| `queue_idle_wait_s` | 30 | once a call has its turn: longest wait for the model to finish a call whose caller has already gone; then `model_busy` |
+
+A search or answer that arrives while another is being embedded **waits its turn**, in arrival order. A
+refusal is `503`, the code `E_RESOURCE_GATE`, `retryable: true`, `Retry-After: 1` and `context.reason`
+(`queue_full`, `queue_timeout` or `model_busy`); a client should retry. A call that is cancelled inside
+the engine (by a stage limit, for example) leaves the queue at once. A client that merely closes its
+connection is **not** known to do so: the handler may keep its place until its wait ends (not verified
+through the HTTP server).
+
+**How long a call can be held.** The two waits add up: a call is refused after at most
+`queue_max_wait_s + queue_idle_wait_s` (60 s by default) plus its own inference, and a call that is
+served waits at most the first of them. A request with a shorter limit of its own is cut by that limit
+first: an answer's retrieval stage gets a quarter of the pipeline's total time (75 s of the default
+300 s), so with the defaults the queue's bound is the shorter one; with a total below 240 s the stage
+limit can come first and the caller sees a timeout (`504`) instead of the queue's `503`, and the waiting
+call is removed from the queue either way. Embedding of documents is limited by `[embedding] timeout_s`
+(180 s by default), which covers the waits and the inference.
+
+Before 0.2.0 there was no queue: the second of two simultaneous searches was refused at once, and that
+refusal carried `retryable: false` and no `Retry-After` although this page said otherwise. The queue
+belongs to one embedder instance: searches share one, while a server that also indexes loads a second
+instance of the model for the indexing worker (see [TESTING.md](TESTING.md)), which has its own queue; the
+two do not wait for each other.
 
 ## Endpoints
 

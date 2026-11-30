@@ -50,7 +50,17 @@ from rag_engine.evaluation.dataset import load_dataset
 
 GIB = 1024**3
 MIN_AVAILABLE = int(2.5 * GIB)
+"""Standard profile: about 1.2 GiB resident in the server, about 0.4 GiB left in this process
+after it built the index in-process (measured 2026-11-30: 71 MiB before, 398 MiB after), the
+0.45 GiB at which the watchdog stops the run, and a margin. An empirical value, found when runs on
+2 to 3 GiB were stopped by the watchdog (docs/TESTING.md); there is no formula behind it."""
+LIGHT_MIN_AVAILABLE = int(2.0 * GIB)
+"""``--light``: the index is built by a child process that exits, so this process stays near
+0.1 GiB (not 0.4); the server and its model are the same. 1.2 (server) + 0.1 (this process) + 0.45
+(watchdog) + 0.25 margin. The check is the same one; only the harness is smaller, and the report
+says which profile ran."""
 CHURN_MODEL_GIB = 1.2  # the model loaded again by the ingesting process
+QUEUE_DEFAULT_WAITING = 8  # [embedding] queue_max_waiting; the soak's config leaves the default
 TOKEN = "soak-token-0123456789abcdef"  # noqa: S105 - a throwaway token for a loopback test
 
 
@@ -155,6 +165,7 @@ def build_report(
         "latency_max_s": latencies[-1] if latencies else None,
         "min_mem_available_gib": round(min_available / GIB, 2),
         "workers": args.workers,
+        "profile": "light" if args.light else "standard",
         "churn_every_s": args.churn_every,
         "locked_503": locked,
         "problem_codes": dict(PROBLEMS),
@@ -174,6 +185,12 @@ def build_report(
             "wal_stays_below_64_mib": wal_max < 64,
             "churn_ingests_succeeded": churn[1] == 0,
             "stopped_cleanly": clean_stop is not False,
+            # the embedding queue has 1 running + 8 waiting places by default: that many clients
+            # at once must all be served, whatever the queue's own timing
+            "queue_serves_every_client_that_fits": (
+                args.workers > 1 + QUEUE_DEFAULT_WAITING
+                or not any("E_RESOURCE_GATE" in key for key in PROBLEMS)
+            ),
         },
         "scope": "search only (real embedding model); no language model was run",
         "samples": samples,
@@ -197,12 +214,18 @@ def main() -> None:
     parser.add_argument(
         "--churn-every", type=float, default=0.0, help="seconds between ingests by a second process"
     )
+    parser.add_argument(
+        "--light",
+        action="store_true",
+        help="build the index in a child process and ask for 2.0 GiB instead of 2.5 (same check)",
+    )
     parser.add_argument("--output", type=Path, default=ROOT / "eval_runs" / "soak.json")
     args = parser.parse_args()
     # The server alone needs MIN_AVAILABLE. Concurrent indexing starts a second process that loads
     # the same model (about 1.2 GiB): two runs on a machine with 2 to 3 GiB free were stopped by the
     # watchdog at the first ingest, so that case needs the model's memory on top.
-    needed = MIN_AVAILABLE + (int(CHURN_MODEL_GIB * GIB) if args.churn_every > 0 else 0)
+    base = LIGHT_MIN_AVAILABLE if args.light else MIN_AVAILABLE
+    needed = base + (int(CHURN_MODEL_GIB * GIB) if args.churn_every > 0 else 0)
     if meminfo("MemAvailable") < needed:
         print(
             json.dumps(
@@ -210,6 +233,7 @@ def main() -> None:
                     "result": "refused_by_resource_gate",
                     "mem_available_gib": round(meminfo("MemAvailable") / GIB, 2),
                     "needed_gib": round(needed / GIB, 2),
+                    "profile": "light" if args.light else "standard",
                 }
             )
         )
@@ -224,9 +248,17 @@ def main() -> None:
         config, db = work / "rag.toml", work / "rag.db"
         write_config(config, args.embed_dir.resolve(), 'mode = "dense"')
         prefix = ["--config", str(config), "--db", str(db)]
-        container = DefaultContainer()
+        container = DefaultContainer()  # used by the standard profile only
         for step in (["source", "add", "corpus", str(corpus_dir)], ["ingest", "corpus", "--json"]):
-            if rag([*prefix, *step], container=container) != 0:
+            if args.light:  # a child process: its memory, model included, goes back when it exits
+                done = subprocess.run(  # noqa: S603
+                    [sys.executable, "-m", "rag_engine", *prefix, *step],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                )  # fmt: skip
+                code = done.returncode
+            else:
+                code = rag([*prefix, *step], container=container)
+            if code != 0:
                 sys.exit(f"rag {step[0]} failed")
         env = {**os.environ, "RAG_API_TOKEN": TOKEN}
         server = subprocess.Popen(  # noqa: S603
