@@ -10,6 +10,7 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from rag_engine.domain import ErrorCode, RagError
 from tests.api.conftest import Api, make_api
 
 pytestmark = pytest.mark.api
@@ -131,6 +132,27 @@ def test_a_provider_failure_is_a_problem_with_the_engine_code(seeded: Api) -> No
     body = response.json()
     assert response.status_code == 502 and body["code"] == "E_PROVIDER_UNAVAILABLE"
     assert body["context"]["stage"] == "generation" and body["retryable"] is False
+
+
+def test_an_overloaded_embedding_queue_on_the_answer_path_is_a_retryable_503_with_retry_after(
+    seeded: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refused(self: object, query: object) -> object:
+        raise RagError(
+            ErrorCode.E_RESOURCE_GATE,
+            "the embedding queue is full; retry shortly",
+            retryable=True,
+            context={"reason": "queue_full"},
+        )
+
+    monkeypatch.setattr("rag_engine.retrieval.service.RetrievalService.search", refused)
+    response = seeded.client.post("/v1/answers", json={"question": QUESTION, "mode": "dense"})
+    body = response.json()
+    assert response.status_code == 503 and body["code"] == "E_RESOURCE_GATE"
+    assert body["retryable"] is True and body["context"]["stage"] == "retrieval"
+    assert response.headers["Retry-After"] == "1"
+    found = seeded.client.post("/v1/search", json={"query": QUESTION})
+    assert found.status_code == 503 and found.headers["Retry-After"] == "1"
 
 
 def test_without_a_language_model_search_works_and_answers_say_why_not(

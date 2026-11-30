@@ -1,0 +1,73 @@
+{
+ "what": "Retrieval baseline on retrieval-hard@v2, dev split, 53 answerable questions, reproduced 2026-11-30 against the stored 2026-11-28 run",
+ "manifest": {
+  "candidate_k": 40,
+  "dataset": "retrieval-hard@v2",
+  "dataset_sha256": "87f708f7b1fc1b999e99590ffc8036d555334101caa2ef8bcc1696ad9e9786c9",
+  "embedding_model": "onnx/intfloat/multilingual-e5-small@993fbd1e9c024ac22ba8afc5edee0c744596630e461e0e214e689f0abe8da44b#d384:l2:f1529947",
+  "exploratory": true,
+  "index_generation": 26,
+  "peak_rss_mib": 1303.0,
+  "questions": 53,
+  "reviewed_questions_in_dataset": 0,
+  "seed": 2281113847,
+  "split": "dev",
+  "test_reads": null,
+  "top_k": 10,
+  "corpus_digest_sha256": "ee101dd2370eb0686c3297aedb4e18a481bdb52218480c912fdcb5787f7f52e8",
+  "corpus_documents": 26
+ },
+ "modes": {
+  "dense": {
+   "questions": 53,
+   "per_question_metric_differences_from_stored_run": 0,
+   "hit@1": 0.698,
+   "hit@5": 0.925,
+   "mrr@10": 0.788,
+   "ndcg@10": 0.826,
+   "evidence@5": 0.915,
+   "stage_latency_ms_p50": {
+    "dense": 15.4,
+    "diversity": 1.5,
+    "filter": 0.0,
+    "fuse": 0.1,
+    "lexical": 0.0,
+    "query": 0.1
+   }
+  },
+  "hybrid": {
+   "questions": 53,
+   "per_question_metric_differences_from_stored_run": 0,
+   "hit@1": 0.528,
+   "hit@5": 0.642,
+   "mrr@10": 0.581,
+   "ndcg@10": 0.625,
+   "evidence@5": 0.632,
+   "stage_latency_ms_p50": {
+    "dense": 14.4,
+    "diversity": 1.1,
+    "filter": 0.0,
+    "fuse": 0.1,
+    "lexical": 1.6,
+    "query": 0.0
+   }
+  },
+  "lexical": {
+   "questions": 53,
+   "per_question_metric_differences_from_stored_run": 0,
+   "hit@1": 0.528,
+   "hit@5": 0.528,
+   "mrr@10": 0.528,
+   "ndcg@10": 0.521,
+   "evidence@5": 0.519,
+   "stage_latency_ms_p50": {
+    "dense": 0.0,
+    "diversity": 0.8,
+    "filter": 0.0,
+    "fuse": 0.0,
+    "lexical": 1.2,
+    "query": 0.1
+   }
+  }
+ }
+}

@@ -74,6 +74,12 @@ class EmbeddingSettings(_Section):
     model_dir: Path | None = None
     timeout_s: float = Field(default=180.0, gt=0, le=3600)
     batch_tokens: int = Field(default=4096, ge=1)
+    queue_max_waiting: int = Field(default=8, ge=0, le=256)
+    """Calls that may wait for the model; the next is refused at once (0: none wait)."""
+    queue_max_wait_s: float = Field(default=30.0, gt=0, le=600)
+    """Longest wait for a turn before the call is refused as a retryable overload."""
+    queue_idle_wait_s: float = Field(default=30.0, gt=0, le=600)
+    """Longest wait for the model to leave an abandoned call (then a retryable refusal)."""
     api_key_env: EnvVarName | None = None
 
     @model_validator(mode="after")

@@ -108,6 +108,9 @@ def test_decisions_become_reviews_signed_by_the_named_person_only() -> None:
     assert by_id["q2"]["review"]["status"] == "edited"
     assert by_id["q2"]["question"] == "For how many days are copies kept?"
     assert by_id["q2"]["reference_answer"] == "14 days."
+    # the replaced wording is kept in the record, next to the reviewer's own name and date
+    assert "question was: How long are copies kept?" in by_id["q2"]["review"]["notes"]
+    assert by_id["q2"]["review"]["reviewer"] == "Ada Lovelace"
     assert by_id["q3"]["review"]["status"] == "rejected"
     assert data["questions"][0]["review"]["status"] == "unreviewed"  # the input is not mutated
     assert validate_dataset(parse_dataset(updated), CORPUS).ok
@@ -154,3 +157,18 @@ def test_unclear_decisions_are_refused_rather_than_guessed(
     with pytest.raises(RagError) as info:
         apply_review(data, text, reviewer="Ada", on=date(2026, 12, 1))
     assert info.value.code is ErrorCode.E_CONFIG_INVALID
+
+
+def test_an_edit_keeps_the_reviewers_notes_and_the_replaced_wording() -> None:
+    data = raw(question("q1", question="How long are copies kept?"), question("q2"))
+    decisions = fill(
+        sheet(data),
+        q1={"decision": "edit", "edited_reference_answer": "30 days.", "notes": "narrowed"},
+        q2={"decision": "edit", "edited_question": question("q2")["question"]},  # no real change
+    )
+    updated = apply_review(data, decisions, reviewer="Ada Lovelace", on=date(2026, 12, 1))
+    by_id = {item["id"]: item for item in updated["questions"]}
+    notes = by_id["q1"]["review"]["notes"]
+    assert notes.startswith("narrowed | edited; ") and "reference answer was: " in notes
+    assert "question was:" not in notes  # only what changed is recorded
+    assert by_id["q2"]["review"]["notes"] == ""  # nothing changed, nothing to record

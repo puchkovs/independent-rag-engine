@@ -1,0 +1,332 @@
+{
+ "seconds": 180.0,
+ "clients": 6,
+ "cancel_every": 5,
+ "queue_max_waiting": 8,
+ "outcomes": {
+  "ok": 14591,
+  "cancelled_by_caller": 3564
+ },
+ "served_latency_ms": {
+  "p50": 66.4,
+  "p95": 81.6,
+  "max": 146.8
+ },
+ "peak_threads_inside_the_model": 1,
+ "inside_the_model_at_end": 0,
+ "queue_stats_at_end": {
+  "waiting": 0,
+  "running": false,
+  "served": 14869,
+  "refused_full": 0,
+  "refused_timeout": 0
+ },
+ "start": {
+  "rss_mib": 1136.6,
+  "threads": 11,
+  "fds": 10
+ },
+ "end": {
+  "rss_mib": 1109.2,
+  "threads": 11,
+  "fds": 10
+ },
+ "samples": [
+  {
+   "t_s": 0.0,
+   "rss_mib": 1136.6,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 0,
+   "available_gib": 1.43
+  },
+  {
+   "t_s": 5.0,
+   "rss_mib": 1137.3,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.33
+  },
+  {
+   "t_s": 10.0,
+   "rss_mib": 1140.9,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.41
+  },
+  {
+   "t_s": 15.0,
+   "rss_mib": 1140.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.41
+  },
+  {
+   "t_s": 20.0,
+   "rss_mib": 1140.3,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.41
+  },
+  {
+   "t_s": 25.0,
+   "rss_mib": 1140.3,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 4,
+   "available_gib": 1.41
+  },
+  {
+   "t_s": 30.0,
+   "rss_mib": 1140.3,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.44
+  },
+  {
+   "t_s": 35.0,
+   "rss_mib": 1140.3,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.42
+  },
+  {
+   "t_s": 40.0,
+   "rss_mib": 1139.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 4,
+   "available_gib": 1.4
+  },
+  {
+   "t_s": 45.0,
+   "rss_mib": 1136.0,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.41
+  },
+  {
+   "t_s": 50.0,
+   "rss_mib": 1127.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.42
+  },
+  {
+   "t_s": 55.0,
+   "rss_mib": 1124.5,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.42
+  },
+  {
+   "t_s": 60.0,
+   "rss_mib": 1124.1,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.44
+  },
+  {
+   "t_s": 65.0,
+   "rss_mib": 1123.9,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.45
+  },
+  {
+   "t_s": 70.0,
+   "rss_mib": 1117.4,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.43
+  },
+  {
+   "t_s": 75.0,
+   "rss_mib": 1117.2,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 4,
+   "available_gib": 1.39
+  },
+  {
+   "t_s": 80.0,
+   "rss_mib": 1115.1,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.4
+  },
+  {
+   "t_s": 85.0,
+   "rss_mib": 1110.7,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.45
+  },
+  {
+   "t_s": 90.0,
+   "rss_mib": 1110.7,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.41
+  },
+  {
+   "t_s": 95.0,
+   "rss_mib": 1110.7,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.42
+  },
+  {
+   "t_s": 100.0,
+   "rss_mib": 1110.7,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.44
+  },
+  {
+   "t_s": 105.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.42
+  },
+  {
+   "t_s": 110.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.38
+  },
+  {
+   "t_s": 115.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.43
+  },
+  {
+   "t_s": 120.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.44
+  },
+  {
+   "t_s": 125.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.44
+  },
+  {
+   "t_s": 130.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.44
+  },
+  {
+   "t_s": 135.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.5
+  },
+  {
+   "t_s": 140.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.45
+  },
+  {
+   "t_s": 145.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.39
+  },
+  {
+   "t_s": 150.0,
+   "rss_mib": 1110.8,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.46
+  },
+  {
+   "t_s": 155.0,
+   "rss_mib": 1109.9,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.45
+  },
+  {
+   "t_s": 160.0,
+   "rss_mib": 1109.2,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.44
+  },
+  {
+   "t_s": 165.0,
+   "rss_mib": 1109.2,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.44
+  },
+  {
+   "t_s": 170.0,
+   "rss_mib": 1109.2,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.45
+  },
+  {
+   "t_s": 175.0,
+   "rss_mib": 1109.1,
+   "threads": 11,
+   "fds": 10,
+   "waiting": 5,
+   "available_gib": 1.47
+  }
+ ],
+ "machine": {
+  "stage": "end",
+  "rss_mib": 1078,
+  "mem_available_mib": 1495,
+  "swap_used_mib": 4095,
+  "fds": 7,
+  "threads": 10
+ }
+}

@@ -308,6 +308,54 @@ model a second time, so that variant now needs 3.7 GiB (the gate says so) and wa
 machine at 1.8 to 3.0 GiB. The watchdog (a shared rule: stop everything if available memory falls under
 0.45 GiB) fired twice and stopped the processes it had started.
 
+### Soak with the embedding queue (2026-11-30, `soak.py --light --workers 3`)
+
+The same real server and model through the HTTP API, ten minutes, three clients searching at once every
+five seconds, **no concurrent indexing**, on the reference machine with 2.2 GiB available (the standard
+profile asks for 2.5, so the `--light` profile described below was used; the report says `profile: light`).
+
+| | result | criterion |
+|---|---|---|
+| requests | 357 in 119 rounds of three; **all 357 served (200); 0 refused** (the same load gave 120 served and 240 refused before the queue) | |
+| errors other than 503 / refusals | 0 | below 2 % |
+| the queue serves every client that fits (3 of 1 + 8 places) | no `E_RESOURCE_GATE` | new criterion |
+| resident memory | 1133 to 1102 MiB (-2.7 %), maximum 1134 MiB | growth below 10 % |
+| file descriptors, threads | 20 to 20; 14 to 13 | no leak |
+| write-ahead log, maximum | 0.0 MiB (no writer ran) | below 64 MiB |
+| stop on `SIGTERM` | clean | clean |
+| server | survived, no out-of-memory kill | survives |
+| lowest available memory on the machine | 0.92 GiB | (watchdog stops the run at 0.45 GiB) |
+| slowest request of a round, p50 / maximum | 0.092 s / 6.9 s (the first round, a cold model) | |
+
+Report: `docs/evidence/v0.2/soak_queue_light_3_clients.json`. **What this adds to the bounded stress test of
+the queue alone** (`queue_probe.py --sustained-s`): the real server process and its event loop, the HTTP
+path with authentication and the problem responses, the real container (read-only store, SQLite readers),
+and ten minutes of descriptors, threads, memory and a clean stop under that load. **What it still does
+not cover:** concurrent indexing (a second process writing and a second model instance; the variant with
+`--churn-every`), answers (`/v1/answers`, no language model ran), the reranker, a client that closes its
+connection while waiting, overload beyond the queue's places (more than 9 clients) through HTTP, and
+runs longer than ten minutes.
+
+**Where the memory thresholds come from.** `MIN_AVAILABLE` (2.5 GiB) is an empirical value, not a formula:
+the server holds about 1.2 GiB, the soak process about 0.4 GiB after it has built the index in-process
+(measured 2026-11-30: 71 MiB before, 398 MiB after), the watchdog stops the run at 0.45 GiB available, and
+the rest is margin; it was set after runs on 2 to 3 GiB were stopped by the watchdog. The `--light`
+profile builds the index in a child process that exits, so the soak process stays near 0.1 GiB, and asks
+for 2.0 GiB (1.2 + 0.1 + 0.45 + 0.25). It runs the same server, model, requests and criteria; only the
+harness is smaller, the report records the profile, and the standard threshold is unchanged. The
+concurrent-indexing variant adds the model of a second process (1.2 GiB).
+
+Commands (from the repository root; `E5` is the E5 model directory):
+
+```bash
+# ran on 2026-11-30 (needs 2.0 GiB available)
+uv run python eval/scripts/soak.py --embed-dir $E5 --light --workers 3 --minutes 10 --interval 5
+# standard profile, same check (needs 2.5 GiB available)
+uv run python eval/scripts/soak.py --embed-dir $E5 --workers 3 --minutes 10 --interval 5
+# not yet run: with a second process re-indexing (needs 3.2 GiB with --light, 3.7 GiB without)
+uv run python eval/scripts/soak.py --embed-dir $E5 --light --workers 3 --minutes 10 --interval 5 --churn-every 60
+```
+
 ## Failure injection (`tests/chaos`)
 
 A child process (`tests/chaos/child.py`) kills itself with `SIGKILL` at one point; the test

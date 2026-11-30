@@ -7,8 +7,8 @@
 
 ``build`` changes no dataset. ``apply`` writes new versions next to the old ones (never over them)
 and records only the decisions that are in the sheet, under the name given with ``--reviewer``.
-By default the kit holds the two datasets that are awaiting review (``retrieval_hard_v1``, 141
-questions, and ``retrieval_mini_v1``, 44); ``--dataset`` adds or replaces them.
+By default the kit holds the two datasets that are awaiting review (``retrieval_hard_v2``, 141
+questions, and ``retrieval_mini_v2``, 44); ``--dataset`` adds or replaces them.
 """
 
 from __future__ import annotations

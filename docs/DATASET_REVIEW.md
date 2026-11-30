@@ -44,6 +44,20 @@ xdg-open eval_runs/review_kit/review_kit.html
 After you decide, `review_kit.py apply --sheet <exported.csv> --reviewer "Your Name"` writes version
 **3** files next to these (a reviewed version is a new version again); version 2 is not overwritten.
 
+## One table for all sets, with the machine's findings kept apart (2026-11-30)
+
+`eval/scripts/review_pack.py` joins every question of `retrieval-hard@v2`, `retrieval-mini@v2` and
+`gate-heldout@v2` (321 rows) with the automatic audit and the cross-dataset check
+(`eval/scripts/dataset_crosscheck.py`) into `eval_runs/review_pack/review_pack_v2.csv`: the question,
+whether it is answerable, the expected answer, the exact sentence of the source that holds the quote (for an
+unanswerable question, the terms that must not occur and the nearest passage), and then the columns a
+program wrote, all named `machine_*`: the audit verdict and findings, any repeat or leak with another set,
+and a proposed action (`drop-or-rewrite`, `check-labels`, `look-closely`, `none`). The reviewer's columns
+(`decision`, `edited_question`, `edited_reference_answer`, `notes`) are empty. Rows are sorted by the
+proposed action, so the questions most likely to be wrong come first; `none` means only that no automatic
+check objected. The table is applied with `review_kit.py apply --dataset ... --sheet ... --reviewer "Your
+Name"` like any other sheet; the proposals never become decisions by themselves.
+
 ## Batch review with the automatic audit (a table, not 185 cards)
 
 `audit_questions.py` screens every question against its own documents and sorts them into three

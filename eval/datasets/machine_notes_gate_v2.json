@@ -1,0 +1,6 @@
+{
+ "gate_heldout_v2:near-miss-1": "machine reading (not a review): en_cafeteria.md gives opening hours and the vegetarian label, no price; 'unanswerable' looks right; the term check matched 'meal' and 'cost' in unrelated places, so the hard flag looks like a false alarm.",
+ "gate_heldout_v2:near-miss-5": "machine reading (not a review): en_badge.md says badges are printed on Wednesdays and that a replacement costs 12 euros, but not who prints them; 'unanswerable' looks right, though a reader could count 'printed on Wednesdays' as a partial answer; the term flag looks like a false alarm on word stems.",
+ "gate_heldout_v2:near-miss-8": "machine reading (not a review): en_phones.md says phones are replaced after 3 years and nothing about what happens to the old one; 'unanswerable' looks right; the wording 'after it is replaced' echoes the passage's 'replaced after', which is why the term check fired.",
+ "gate_heldout_v2:near-miss-12": "machine reading (not a review): en_mentoring.md gives the frequency (every second Thursday) and a mentor's capacity, not the duration of a session; 'unanswerable' looks right; the term flag looks like a false alarm."
+}

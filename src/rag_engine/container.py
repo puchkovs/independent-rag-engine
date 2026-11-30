@@ -43,6 +43,7 @@ from rag_engine.domain import (
     RetrievalMode,
     Source,
 )
+from rag_engine.embedding.bounded import BoundedEmbedder
 from rag_engine.embedding.cross_encoder import OnnxCrossEncoder
 from rag_engine.embedding.ollama import OllamaEmbedder
 from rag_engine.embedding.onnx import OnnxEmbedder
@@ -120,8 +121,13 @@ def filesystem_adapter(source: Source) -> SourceAdapter:
 
 @dataclass(slots=True)
 class BuiltEmbedding:
+    """``provider`` is the adapter itself (to release or close); ``serving`` is what callers use:
+    for the in-process ONNX model the same adapter behind a bounded queue, so simultaneous callers
+    wait instead of failing; a provider that serves requests concurrently is used as it is."""
+
     model: EmbeddingModel
     provider: EmbeddingProvider
+    serving: EmbeddingProvider
 
     async def aclose(self) -> None:
         if isinstance(self.provider, OllamaEmbedder):
@@ -167,7 +173,15 @@ def build_embedding(settings: EmbeddingSettings, clock: Clock) -> BuiltEmbedding
         provider = OnnxEmbedder(model, settings.model_dir)
     else:
         raise RagError(ErrorCode.E_CONFIG_INVALID, "unsupported embedding provider")
-    return BuiltEmbedding(model, provider)
+    serving: EmbeddingProvider = provider
+    if settings.provider == "onnx":  # an in-process model runs one inference at a time
+        serving = BoundedEmbedder(
+            provider,
+            max_waiting=settings.queue_max_waiting,
+            max_wait_s=settings.queue_max_wait_s,
+            idle_wait_s=settings.queue_idle_wait_s,
+        )
+    return BuiltEmbedding(model, provider, serving)
 
 
 @dataclass(slots=True)
@@ -346,7 +360,7 @@ class DefaultContainer:
                 processing = build_processing(settings, clock, system_id_factory())
                 limits = settings.effective_limits()
                 service = EmbeddingService(
-                    built.provider,
+                    built.serving,
                     built.model,
                     build_counter(settings.chunking.counter, settings.chunking.tokenizer_json),
                     clock,
@@ -399,7 +413,7 @@ class DefaultContainer:
             prefix = ""
             if settings.embedding.enabled:
                 built = build_embedding(settings.embedding, SystemClock())
-                embedder = built.provider
+                embedder = built.serving
                 prefix = built.model.query_prefix
                 vectors = FlatVectorIndex(
                     built.model.id,

@@ -358,11 +358,32 @@ def test_the_exit_by_signal_is_recorded_as_interrupted(
 def test_the_latency_of_a_question_does_not_include_the_pacing_wait(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """One virtual clock moves only when the pacer sleeps, and both the pacer and the question's
+    stopwatch read it: how fast this machine runs the script cannot change the outcome (the pacer
+    waits for the gap minus the time a question took, so a real clock made the total wait depend on
+    the load). A wait that leaked into a question's clock would show up as a whole gap."""
     fake, ctx, _ = run_script(tmp_path, monkeypatch)
+    script = ctx["script"]
+    now = [0.0]
+
+    async def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    real_pacer, real_evaluate = script.Pacer, script.evaluate_answers
+    monkeypatch.setattr(
+        script, "Pacer", lambda **kw: real_pacer(**kw, clock=lambda: now[0], sleep=sleep)
+    )
+    monkeypatch.setattr(
+        script,
+        "evaluate_answers",
+        lambda *a, **kw: real_evaluate(*a, **kw, clock=lambda: now[0]),
+    )
     report, code = go(tmp_path, fake, ctx, "--min-interval-s", "0.3")
     quality = report["numbers"]["quality_exploratory"]
-    assert code == 0 and report["numbers"]["pacing_waited_s"] > 3.0
-    assert quality["latency_max_s"] < 0.25  # a question takes tens of ms; the waits are not in it
+    requests = report["numbers"]["provider_requests_started"]
+    assert code == 0 and requests >= 15
+    assert report["numbers"]["pacing_waited_s"] == pytest.approx(0.3 * (requests - 1), abs=0.01)
+    assert quality["latency_max_s"] == 0.0  # the waits happen before a question's clock starts
 
 
 def test_a_rejected_terse_reply_is_kept_in_the_report_and_the_retry_succeeds(
