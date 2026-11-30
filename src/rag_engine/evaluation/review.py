@@ -103,10 +103,19 @@ def apply_review(data: Mapping[str, Any], sheet: str, *, reviewer: str, on: date
             answer = (row["edited_reference_answer"] or "").strip()
             if not question and not answer:
                 raise _bad(f"{row['id']}: an edit needs an edited question or answer")
+            was: list[str] = []
+            if question and question != record["question"]:
+                was.append(f"question was: {record['question']}")
+            if answer and answer != record.get("reference_answer"):
+                was.append(f"reference answer was: {record.get('reference_answer')}")
             if question:
                 record["question"] = question
             if answer:
                 record["reference_answer"] = answer
+            # the version this one replaces stays on disk, but the change must be readable here too
+            notes = " | ".join(
+                part for part in (notes, "edited; " + "; ".join(was) if was else "") if part
+            )
         record["review"] = {
             "status": _DECISIONS[decision],
             "reviewer": name,

@@ -108,8 +108,9 @@
   ]
  },
  "gate_heldout_v2:near-miss-11": {
-  "decision": "reject",
-  "reason": "Ambiguous label. en_holidays.md lists 25 December and 1 January as closed days; ru_holidays.md, the Russian twin, lists 31 December and 8 March, so the two documents disagree. Neither says that no other day is closed, so 'is it closed on 26 December?' is answerable only under a closed-world reading. Propose rejecting or rewriting to something neither document can imply. (Also a defect of the corpus: the twins contradict each other.)",
+  "decision": "accept",
+  "category": "answer_absent",
+  "reason": "Separated: (a) ANSWER ABSENT - neither list contains 26 December and neither claims to be complete, so the documents do not say whether the office is closed; this is the label. (b) SOURCES CONTRADICT - not established: the lists share no date and nothing marks either as exhaustive, so they are compatible (they could be one calendar split over two documents); they would contradict only if each were complete and for the same office, which the text does not say. (c) QUESTION UNDERDETERMINED - only mildly: no year or office is named, but 26 December is a fixed date and the corpus has no transfer rule, so the missing year does not change the answer. My earlier 'reject' was wrong: it treated two different lists as a contradiction and missed that neither makes a claim about 26 December. The residual risk is a closed-world reading ('anything not listed is open'), which the text does not support; if you hold that reading, reject.",
   "topic_docs": [
    "en_holidays.md",
    "ru_holidays.md"
@@ -140,11 +141,17 @@
   ]
  },
  "retrieval_hard_v2:en_release-1-same": {
-  "decision": "edit",
-  "reason": "en_release.md answers it (Tuesday 14:00 UTC), but ru_release.md says releases go out every Thursday at 16:00 Moscow time, so the question without a qualifier has two defensible answers in this corpus. Propose adding the cue ('in UTC') to the question, as the cross-language twin already has its own cue.",
+  "decision": "reject (as a factual question); tag: conflict",
+  "category": "sources_conflict",
+  "reason": "The two documents give different schedules for what is, as far as the text shows, one process (releases), with no team, service, region, version or date that separates them, and the difference survives conversion to UTC. Not an edit of the question: adding 'in UTC' still leaves two answers (Tuesday 14:00 and Thursday 13:00 UTC), and choosing the document by the language of the question would hide the contradiction. If you agree it is a conflict, the correct behaviour to test is that an answer points out the contradiction and gives both; the current labels and metrics cannot express that, so the question should leave the factual set and become a candidate for a separate conflict category. Caveat: ru_release.md does not say 'production', so the same-process reading is likely but not certain; say so in your notes if you reject. The same applies to the three sibling time questions.",
   "topic_docs": [
    "en_release.md",
    "ru_release.md"
+  ],
+  "affects": [
+   "en_release-1-cross",
+   "ru_release-1-same",
+   "ru_release-1-cross"
   ]
  },
  "retrieval_hard_v2:en_remote_2024-2-cross": {
@@ -188,11 +195,15 @@
   ]
  },
  "retrieval_mini_v2:ru-p7": {
-  "decision": "accept",
-  "reason": "ru_parole.md forbids sending a password by mail; the question says 'учётные данные' (credentials) and the document says 'пароль' (password): a small generalisation that a reviewer may accept.",
+  "decision": "edit",
+  "category": "narrow_question",
+  "reason": "The ban covers the password only; the question asks about credentials, which also include the login and second-factor codes or tokens, about which the documents are silent. The expected answer 'Нет, запрещено' therefore claims more than the quote supports. Narrow the question to what the quote supports and keep the answer.",
+  "proposed_question": "Можно ли передавать пароль по электронной почте?",
+  "proposed_answer": "Нет, запрещено.",
+  "original_question": "Можно ли делиться учётными данными по электронной почте?",
+  "original_answer": "Нет, запрещено.",
   "topic_docs": [
-   "ru_parole.md",
-   "ru_dostupy.md"
+   "ru_parole.md"
   ]
  }
 }

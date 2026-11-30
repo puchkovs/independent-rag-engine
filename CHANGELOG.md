@@ -18,7 +18,8 @@ released and no v0.2.0 criterion is claimed as met.
   It found that 3 of the 40 unanswerable questions of `gate-heldout@v2` are word for word in the already read
   `retrieval-hard@v2` test split, and one more is in `retrieval-mini@v2` dev.
 - `eval/scripts/review_pack.py`: one table of all 321 questions for a person to review, with `machine_*`
-  columns kept apart from the reviewer's; it is applied with the existing `review_kit.py apply`.
+  columns kept apart from the reviewer's; it is applied with the existing `review_kit.py apply`. The first
+  batch is blind: the machine's findings and proposals are in a separate file.
 
 ### Fixed
 - The documented `Retry-After` for a refused concurrent search was not sent (the refusal was not marked
@@ -30,6 +31,9 @@ released and no v0.2.0 criterion is claimed as met.
   inference while the first is still inside the model.
 - `test_the_latency_of_a_question_does_not_include_the_pacing_wait` depended on the speed of the machine
   (the pacer waits less when a question is slow); it now uses one virtual clock and asserts exact values.
+
+- `review_kit.py apply` / `review_sheet.py apply`: an edit now records the replaced question and reference
+  answer in the review notes of the new version (they were only in the older file).
 
 ### Evidence
 - `docs/evidence/v0.2/`: bursts and bounded stress runs of the queue on the real E5 model, the retrieval

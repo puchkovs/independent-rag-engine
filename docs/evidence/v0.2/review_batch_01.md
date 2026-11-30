@@ -1,6 +1,6 @@
-# First review batch (blind)
+# First review batch (blind): 25 questions
 
-25 questions, chosen by a fixed rule (`first_batch` in `review_pack.py`). This page holds the evidence only. **A program's opinions are deliberately not on it** (the audit's verdicts and my proposed decisions are in `review_batch_01_machine.md`): open that file *after* you have decided, so that it cannot steer you. No question here is human-reviewed until you decide and `review_kit.py apply` records it under your name. *Spent* = the set was already read to make a decision.
+This page holds the evidence only. **A program's opinions are deliberately not on it** (the audit's verdicts and my proposed decisions are in the `_machine` file next to it): open that file *after* you have decided, so that it cannot steer you. No question here is human-reviewed until you decide and `review_kit.py apply` records it under your name. *Spent* = the set was already read to make a decision.
 
 Decide each with one of:
 
@@ -8,7 +8,7 @@ Decide each with one of:
 - edit: right after a change (fill edited_question and/or edited_reference_answer)
 - reject: not usable (say why in notes)
 
-Please note the time you start and finish: it sets the plan for the new questions (total minutes: ______).
+Please note the total time yourself if you wish; nothing here records it for you.
 
 **How to confirm that nothing answers a question.** The nearest passage is not enough: the answer could be in another document, or in the other language. For each *unanswerable* question the entry lists (1) the terms searched, (2) **every** document of the corpus that contains any of them, (3) the documents to read in full (the topic in both languages). The corpora are tiny (18, 24 and 26 documents, 385 to 777 words), so the appendix at the end prints each whole, and reading it end to end is the surest check. For an *answerable* question, check that the quote answers it and that no other document gives a different answer to the same words.
 
@@ -26,35 +26,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** whole corpus (24 short documents)
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 2. `gate_heldout_v2` / `absent-6`  (test, spent)
-*Why here:* also in another set (word for word)
-
-- **Question (en):** Who is the data protection officer?
-- **Should be answerable:** no
-- **Expected answer:** (none)
-- **Exact source fragment:** (none; the terms below must not occur) protection officer
-- **Terms searched (stems):** data, offic, protect
-- **Every document containing any of them:** en_holidays.md [offic]
-- **Nearest passage:** en_holidays.md: The office is closed on 25 December. The office is also closed on 1 January.
-- **Same text elsewhere:** exact_repeat with retrieval-hard@v2:no-answer-6
-- **Documents to read in full:** whole corpus (24 short documents)
-- **Your decision:** accept / edit / reject  (reason or edit: ______)
-
-## 3. `gate_heldout_v2` / `near-miss-15`  (test, spent)
-*Why here:* also in another set (word for word)
-
-- **Question (ru):** Сколько стоит обед в столовой?
-- **Should be answerable:** no
-- **Expected answer:** (none)
-- **Exact source fragment:** (none; the terms below must not occur) стоит обед
-- **Terms searched (stems):** обед, сто, столов
-- **Every document containing any of them:** ru_badge.md [сто]; ru_cafe.md [столов]
-- **Nearest passage:** ru_badge.md: Замена пропуска стоит 600 рублей. Пропуска печатают по средам.
-- **Same text elsewhere:** exact_repeat with retrieval-hard@v2:no-answer-22
-- **Documents to read in full:** ru_cafe.md; en_cafeteria.md
-- **Your decision:** accept / edit / reject  (reason or edit: ______)
-
-## 4. `retrieval_hard_v2` / `no-answer-10`  (test, spent)
+## 2. `retrieval_hard_v2` / `no-answer-10`  (test, spent)
 *Why here:* also in another set (word for word)
 
 - **Question (en):** Where can I store my bicycle?
@@ -68,7 +40,71 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** en_parking.md; whole corpus (26 short documents)
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 5. `retrieval_hard_v2` / `no-answer-18`  (test, spent)
+## 3. `gate_heldout_v2` / `near-miss-1`  (test, spent)
+*Why here:* unanswerable question picked by an automatic check on its label
+
+- **Question (en):** How much does a cafeteria meal cost?
+- **Should be answerable:** no
+- **Expected answer:** (none)
+- **Exact source fragment:** (none; the terms below must not occur) meal cost
+- **Terms searched (stems):** cafeteria, cost, meal
+- **Every document containing any of them:** en_badge.md [cost]; en_cafeteria.md [cafeteria, meal]
+- **Nearest passage:** en_badge.md: Replacement badges cost 12 euros. Badges are printed on Wednesdays.
+- **Documents to read in full:** en_cafeteria.md; ru_cafe.md
+- **Your decision:** accept / edit / reject  (reason or edit: ______)
+
+## 4. `gate_heldout_v2` / `near-miss-13`  (test, spent)
+*Why here:* unanswerable question picked by an automatic similarity check
+
+- **Question (en):** Is the cafeteria open on Saturdays?
+- **Should be answerable:** no
+- **Expected answer:** (none)
+- **Exact source fragment:** (none; the terms below must not occur) Saturdays
+- **Terms searched (stems):** cafeteria, open, saturday
+- **Every document containing any of them:** en_cafeteria.md [cafeteria, open]
+- **Nearest passage:** en_cafeteria.md: The cafeteria opens at 08:00 and closes at 15:30. Vegetarian meals are marked with a green label.
+- **Documents to read in full:** en_cafeteria.md; ru_cafe.md
+- **Your decision:** accept / edit / reject  (reason or edit: ______)
+
+## 5. `retrieval_mini_v2` / `en-p7`  (dev, not spent)
+*Why here:* answerable question picked by an automatic check on its evidence
+
+- **Question (en):** Which kind of login device do administrators use?
+- **Should be answerable:** yes
+- **Expected answer:** Hardware security tokens.
+- **Exact source fragment:** en_key_management.md :: Administrators sign in with hardware security tokens, and secrets live in the central secrets manager.
+- **Documents to read in full:** en_key_management.md; ru_parole.md
+- **Your decision:** accept / edit / reject  (reason or edit: ______)
+
+## 6. `gate_heldout_v2` / `absent-6`  (test, spent)
+*Why here:* also in another set (word for word)
+
+- **Question (en):** Who is the data protection officer?
+- **Should be answerable:** no
+- **Expected answer:** (none)
+- **Exact source fragment:** (none; the terms below must not occur) protection officer
+- **Terms searched (stems):** data, offic, protect
+- **Every document containing any of them:** en_holidays.md [offic]
+- **Nearest passage:** en_holidays.md: The office is closed on 25 December. The office is also closed on 1 January.
+- **Same text elsewhere:** exact_repeat with retrieval-hard@v2:no-answer-6
+- **Documents to read in full:** whole corpus (24 short documents)
+- **Your decision:** accept / edit / reject  (reason or edit: ______)
+
+## 7. `gate_heldout_v2` / `near-miss-15`  (test, spent)
+*Why here:* also in another set (word for word)
+
+- **Question (ru):** Сколько стоит обед в столовой?
+- **Should be answerable:** no
+- **Expected answer:** (none)
+- **Exact source fragment:** (none; the terms below must not occur) стоит обед
+- **Terms searched (stems):** обед, сто, столов
+- **Every document containing any of them:** ru_badge.md [сто]; ru_cafe.md [столов]
+- **Nearest passage:** ru_badge.md: Замена пропуска стоит 600 рублей. Пропуска печатают по средам.
+- **Same text elsewhere:** exact_repeat with retrieval-hard@v2:no-answer-22
+- **Documents to read in full:** ru_cafe.md; en_cafeteria.md
+- **Your decision:** accept / edit / reject  (reason or edit: ______)
+
+## 8. `retrieval_hard_v2` / `no-answer-18`  (test, spent)
 *Why here:* also in another set (word for word)
 
 - **Question (ru):** Какой размер премии по итогам года?
@@ -82,7 +118,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** whole corpus (26 short documents)
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 6. `retrieval_hard_v2` / `no-answer-22`  (test, spent)
+## 9. `retrieval_hard_v2` / `no-answer-22`  (test, spent)
 *Why here:* also in another set (word for word)
 
 - **Question (ru):** Сколько стоит обед в столовой?
@@ -96,7 +132,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** en_meals.md; ru_kitchen.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 7. `retrieval_hard_v2` / `no-answer-6`  (test, spent)
+## 10. `retrieval_hard_v2` / `no-answer-6`  (test, spent)
 *Why here:* also in another set (word for word)
 
 - **Question (en):** Who is the data protection officer?
@@ -110,7 +146,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** ru_data.md; whole corpus (26 short documents)
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 8. `retrieval_mini_v2` / `ru-n1`  (dev, not spent)
+## 11. `retrieval_mini_v2` / `ru-n1`  (dev, not spent)
 *Why here:* also in another set (word for word)
 
 - **Question (ru):** Какой размер премии по итогам года?
@@ -124,20 +160,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** whole corpus (18 documents)
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 9. `gate_heldout_v2` / `near-miss-1`  (test, spent)
-*Why here:* unanswerable question picked by an automatic check on its label
-
-- **Question (en):** How much does a cafeteria meal cost?
-- **Should be answerable:** no
-- **Expected answer:** (none)
-- **Exact source fragment:** (none; the terms below must not occur) meal cost
-- **Terms searched (stems):** cafeteria, cost, meal
-- **Every document containing any of them:** en_badge.md [cost]; en_cafeteria.md [cafeteria, meal]
-- **Nearest passage:** en_cafeteria.md: # Cafeteria
-- **Documents to read in full:** en_cafeteria.md; ru_cafe.md
-- **Your decision:** accept / edit / reject  (reason or edit: ______)
-
-## 10. `gate_heldout_v2` / `near-miss-12`  (test, spent)
+## 12. `gate_heldout_v2` / `near-miss-12`  (test, spent)
 *Why here:* unanswerable question picked by an automatic check on its label
 
 - **Question (en):** How long does one mentoring session last?
@@ -146,11 +169,11 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Exact source fragment:** (none; the terms below must not occur) session last
 - **Terms searched (stems):** last, mentor, session
 - **Every document containing any of them:** en_mentoring.md [mentor, session]; en_shuttle.md [last]
-- **Nearest passage:** en_mentoring.md: # Mentoring
+- **Nearest passage:** en_shuttle.md: The shuttle bus leaves the station every 20 minutes. The last shuttle departs at 21:40.
 - **Documents to read in full:** en_mentoring.md; ru_mentor.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 11. `gate_heldout_v2` / `near-miss-19`  (test, spent)
+## 13. `gate_heldout_v2` / `near-miss-19`  (test, spent)
 *Why here:* unanswerable question picked by an automatic check on its label
 
 - **Question (ru):** Кто печатает пропуска?
@@ -159,11 +182,11 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Exact source fragment:** (none; the terms below must not occur) печатает пропуска
 - **Terms searched (stems):** печата, пропуск
 - **Every document containing any of them:** ru_badge.md [печата, пропуск]
-- **Nearest passage:** ru_badge.md: # Пропуска сотрудников
+- **Nearest passage:** ru_badge.md: Замена пропуска стоит 600 рублей. Пропуска печатают по средам.
 - **Documents to read in full:** ru_badge.md; en_badge.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 12. `gate_heldout_v2` / `near-miss-26`  (test, spent)
+## 14. `gate_heldout_v2` / `near-miss-26`  (test, spent)
 *Why here:* unanswerable question picked by an automatic check on its label
 
 - **Question (ru):** Сколько длится одна встреча наставников?
@@ -176,7 +199,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** ru_mentor.md; en_mentoring.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 13. `gate_heldout_v2` / `near-miss-5`  (test, spent)
+## 15. `gate_heldout_v2` / `near-miss-5`  (test, spent)
 *Why here:* unanswerable question picked by an automatic check on its label
 
 - **Question (en):** Who prints the badges?
@@ -185,11 +208,11 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Exact source fragment:** (none; the terms below must not occur) prints the badges
 - **Terms searched (stems):** badg, print
 - **Every document containing any of them:** en_badge.md [badg, print]
-- **Nearest passage:** en_badge.md: # Badges
+- **Nearest passage:** en_holidays.md: The office is closed on 25 December. The office is also closed on 1 January.
 - **Documents to read in full:** en_badge.md; ru_badge.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 14. `gate_heldout_v2` / `near-miss-8`  (test, spent)
+## 16. `gate_heldout_v2` / `near-miss-8`  (test, spent)
 *Why here:* unanswerable question picked by an automatic check on its label
 
 - **Question (en):** What happens to a company phone after it is replaced?
@@ -202,7 +225,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** en_phones.md; ru_phone.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 15. `gate_heldout_v2` / `near-miss-11`  (test, spent)
+## 17. `gate_heldout_v2` / `near-miss-11`  (test, spent)
 *Why here:* unanswerable question picked by an automatic similarity check
 
 - **Question (en):** Is the office closed on 26 December?
@@ -213,22 +236,22 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Every document containing any of them:** en_cafeteria.md [close]; en_holidays.md [close, decemb, offic]
 - **Nearest passage:** en_holidays.md: The office is closed on 25 December. The office is also closed on 1 January.
 - **Documents to read in full:** en_holidays.md; ru_holidays.md
+- **Checked in the sources (facts, not opinions):**
+  - `en_holidays.md` (*Holiday closures*): "The office is closed on 25 December. The office is also closed on 1 January."
+  - `ru_holidays.md` (*Нерабочие дни*): "Офис закрыт 31 декабря. Офис закрыт также 8 марта."
+  - The two lists share no date, and neither text says that its list is complete (no "only", "all", "только", "все", "кроме" or "except"); the word "also" / "также" continues a list. No document names a year, a region or an office, and none states a rule for moving a closure (no "transfer", "moved", "перенос"). No other document of the corpus mentions the office or closures.
+  - Nothing in the two lists contradicts the other unless both are read as complete and as describing the same office. 26 December is in neither list.
+  - Other questions of the set (`en_holidays-1`, `ru_holidays-1`, ...) ask about a day in one list and are answered by that list alone.
+  - Scope-marker search in those documents:
+    - team / service / system: not found in en_holidays.md, ru_holidays.md
+    - region / site: not found in en_holidays.md, ru_holidays.md
+    - version: not found in en_holidays.md, ru_holidays.md
+    - date / year / effective: not found in en_holidays.md, ru_holidays.md
+    - transfer / exception: not found in en_holidays.md, ru_holidays.md
+    - completeness (only / all): not found in en_holidays.md, ru_holidays.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 16. `gate_heldout_v2` / `near-miss-13`  (test, spent)
-*Why here:* unanswerable question picked by an automatic similarity check
-
-- **Question (en):** Is the cafeteria open on Saturdays?
-- **Should be answerable:** no
-- **Expected answer:** (none)
-- **Exact source fragment:** (none; the terms below must not occur) Saturdays
-- **Terms searched (stems):** cafeteria, open, saturday
-- **Every document containing any of them:** en_cafeteria.md [cafeteria, open]
-- **Nearest passage:** en_cafeteria.md: # Cafeteria
-- **Documents to read in full:** en_cafeteria.md; ru_cafe.md
-- **Your decision:** accept / edit / reject  (reason or edit: ______)
-
-## 17. `gate_heldout_v2` / `near-miss-23`  (test, spent)
+## 18. `gate_heldout_v2` / `near-miss-23`  (test, spent)
 *Why here:* unanswerable question picked by an automatic similarity check
 
 - **Question (ru):** Кто проводит обучение по безопасности?
@@ -237,11 +260,11 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Exact source fragment:** (none; the terms below must not occur) проводит обучение
 - **Terms searched (stems):** безопасн, обучен, провод
 - **Every document containing any of them:** ru_sec.md [безопасн, обучен]
-- **Nearest passage:** ru_sec.md: # Обучение по безопасности
+- **Nearest passage:** ru_sec.md: Обучение по безопасности повторяется каждые 12 месяцев. Курс занимает около 45 минут.
 - **Documents to read in full:** ru_sec.md; en_security_training.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 18. `gate_heldout_v2` / `near-miss-24`  (test, spent)
+## 19. `gate_heldout_v2` / `near-miss-24`  (test, spent)
 *Why here:* unanswerable question picked by an automatic similarity check
 
 - **Question (ru):** Кто проводит внутренние аудиты?
@@ -250,11 +273,11 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Exact source fragment:** (none; the terms below must not occur) проводит внутренние
 - **Terms searched (stems):** аудит, внутрен, провод
 - **Every document containing any of them:** ru_audit.md [аудит, внутрен]
-- **Nearest passage:** ru_audit.md: # Внутренние аудиты
+- **Nearest passage:** ru_audit.md: Внутренние аудиты проходят в марте и сентябре. На замечания аудита нужно ответить в течение 21 дня.
 - **Documents to read in full:** ru_audit.md; en_audit.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 19. `retrieval_hard_v2` / `en_release-1-same`  (test, spent)
+## 20. `retrieval_hard_v2` / `en_release-1-same`  (test, spent)
 *Why here:* answerable question picked by an automatic check on its evidence
 
 - **Question (en):** On which day and time are production releases made?
@@ -262,9 +285,22 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Expected answer:** Production releases happen every Tuesday at 14:00 UTC.
 - **Exact source fragment:** en_release.md :: Production releases happen every Tuesday at 14:00 UTC.
 - **Documents to read in full:** en_release.md; ru_release.md
+- **Checked in the sources (facts, not opinions):**
+  - `en_release.md` (heading *Release schedule*): "Production releases happen every Tuesday at 14:00 UTC."
+  - `ru_release.md` (heading *Релизы*): "Релизы выходят каждый четверг в 16:00 по московскому времени." It does not say "production"; the next sentence is about rolling a release back within 24 hours.
+  - Neither document names a team, service, region, version or effective date (marker scan below). Contrast: `en_vacation_v1.md` and `en_vacation_v2.md` carry a version and a date ("replaces version 1 from 1 January 2025"), so such markers are found when they are there.
+  - Moscow time has been UTC+3 all year since October 2014: 16:00 Moscow is 13:00 UTC. So even in UTC the two schedules differ (Tuesday 14:00 against Thursday 13:00); adding "in UTC" to the question does not make them agree.
+  - History in the dataset: in version 2 the two *cross-language* time questions were reworded with a cue ("по UTC", "Moscow time") because each also matched the other document; the two *unqualified* questions (`en_release-1-same`, `ru_release-1-same`) take the document written in the question's own language. Four time questions are affected: `en_release-1-same`, `en_release-1-cross`, `ru_release-1-same`, `ru_release-1-cross` (all in the test split). The freeze question (`en_release-2-*`) and the rollback question (`ru_release-2-*`) are answered by one document each and are not affected.
+  - Scope-marker search in those documents:
+    - team / service / system: not found in en_release.md, ru_release.md
+    - region / site: not found in en_release.md, ru_release.md
+    - version: not found in en_release.md, ru_release.md
+    - date / year / effective: not found in en_release.md, ru_release.md
+    - transfer / exception: not found in en_release.md, ru_release.md
+    - completeness (only / all): not found in en_release.md, ru_release.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 20. `retrieval_hard_v2` / `en_remote_2024-2-cross`  (test, spent)
+## 21. `retrieval_hard_v2` / `en_remote_2024-2-cross`  (test, spent)
 *Why here:* answerable question picked by an automatic check on its evidence
 
 - **Question (ru):** Какая политика удалённой работы заменяет политику 2023 года?
@@ -274,7 +310,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** en_remote_2024.md; en_remote_2023.md; ru_remote.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 21. `retrieval_hard_v2` / `en_remote_2024-2-same`  (test, spent)
+## 22. `retrieval_hard_v2` / `en_remote_2024-2-same`  (test, spent)
 *Why here:* answerable question picked by an automatic check on its evidence
 
 - **Question (en):** Which remote work policy replaces the 2023 one?
@@ -284,7 +320,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** en_remote_2024.md; en_remote_2023.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 22. `retrieval_mini_v2` / `en-k3`  (test, not spent)
+## 23. `retrieval_mini_v2` / `en-k3`  (test, not spent)
 *Why here:* answerable question picked by an automatic check on its evidence
 
 - **Question (en):** Who must be paged within 5 minutes?
@@ -294,7 +330,7 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** en_incident_response.md; ru_dezhurstvo.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 23. `retrieval_mini_v2` / `en-p5`  (test, not spent)
+## 24. `retrieval_mini_v2` / `en-p5`  (test, not spent)
 *Why here:* answerable question picked by an automatic check on its evidence
 
 - **Question (en):** How quickly must we write up what went wrong after a serious outage?
@@ -304,16 +340,6 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Documents to read in full:** en_incident_response.md
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
-## 24. `retrieval_mini_v2` / `en-p7`  (dev, not spent)
-*Why here:* answerable question picked by an automatic check on its evidence
-
-- **Question (en):** Which kind of login device do administrators use?
-- **Should be answerable:** yes
-- **Expected answer:** Hardware security tokens.
-- **Exact source fragment:** en_key_management.md :: Administrators sign in with hardware security tokens, and secrets live in the central secrets manager.
-- **Documents to read in full:** en_key_management.md; ru_parole.md
-- **Your decision:** accept / edit / reject  (reason or edit: ______)
-
 ## 25. `retrieval_mini_v2` / `ru-p7`  (test, not spent)
 *Why here:* answerable question picked by an automatic check on its evidence
 
@@ -321,7 +347,19 @@ Please note the time you start and finish: it sets the plan for the new question
 - **Should be answerable:** yes
 - **Expected answer:** Нет, запрещено.
 - **Exact source fragment:** ru_parole.md :: Для всех сервисов включена двухфакторная аутентификация, а передавать пароль по почте запрещено.
-- **Documents to read in full:** ru_parole.md; ru_dostupy.md
+- **Documents to read in full:** ru_parole.md
+- **Checked in the sources (facts, not opinions):**
+  - `ru_parole.md` (*Пароли и аутентификация*): "Длина пароля не менее 14 символов. Пароли хранятся только в корпоративном менеджере паролей. Для всех сервисов включена двухфакторная аутентификация, а передавать пароль по почте запрещено."
+  - The ban names the **password** ("пароль"). The words "учётные данные" (credentials), login, username, token or code do not occur in any document of the mini corpus; no other document mentions e-mail (the only other hit for "mail" is a different word in `en_data_retention.md`: "email" in a deletion confirmation).
+  - Credentials normally include more than the password (the login, a second-factor code, a token); the document says nothing about those. `en_key_management.md` says hardware tokens are used by administrators and keys are never committed to a repository, which is a different channel.
+  - Reference answer in the dataset: "Нет, запрещено." ("No, it is forbidden").
+  - Scope-marker search in those documents:
+    - team / service / system: ru_parole.md: сервис
+    - region / site: not found in ru_parole.md
+    - version: not found in ru_parole.md
+    - date / year / effective: not found in ru_parole.md
+    - transfer / exception: not found in ru_parole.md
+    - completeness (only / all): ru_parole.md: только
 - **Your decision:** accept / edit / reject  (reason or edit: ______)
 
 # Appendix: the whole corpora

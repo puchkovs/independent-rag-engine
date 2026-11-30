@@ -188,7 +188,7 @@ reading is kept and said.
 | **Conflicting labels** (fact) | same or near-identical text labelled differently | none |
 | **Near repeats** (fact, noted) | 7, all inside one set: hard negatives that differ by design, and English and Russian twins | noted |
 | **Machine suspicions** (an opinion, not a finding) | `hard` + `mini`: 15 doubtful, 0 incorrect; `gate-heldout`: 36 doubtful and 6 "incorrect" (all "an absent term occurs") | to be decided by the reviewer; in the pilot all 6 flagged unanswerable questions look right to me after reading the whole corpus; I changed no label |
-| **A defect found by reading** (fact) | `en_holidays.md` and `ru_holidays.md`, twins, give different closed days (25 December and 1 January against 31 December and 8 March); and `en_release.md` (Tuesday 14:00 UTC) against `ru_release.md` (Thursday 16:00 Moscow time) | these make two questions ambiguous (pilot items 15 and 19) |
+| **Findings from reading the sources** (facts, with the reasoning in the pilot) | (i) `en_release.md` (Tuesday 14:00 UTC) and `ru_release.md` (Thursday 16:00 Moscow time, which is 13:00 UTC) give different schedules; neither names a team, service, region, version or effective date, so this is a probable conflict between current documents about one process, and adding "in UTC" to a question does not remove it. Four time questions are affected (`en_release-1-same`, `en_release-1-cross`, `ru_release-1-same`, `ru_release-1-cross`), two of them labelled by the language of the question. (ii) `en_holidays.md` and `ru_holidays.md` list different closed days with no date in common and without marking either list as complete: they are compatible, not contradictory, so `near-miss-11` (26 December) is *answer absent*, not a conflict | to be decided by the reviewer; my earlier proposal to reject `near-miss-11` as ambiguous was wrong and is withdrawn |
 
 **What the repeats mean with different corpora.** Because the answerability of a question depends on the
 corpus, the same text over another corpus is a different test item: the retrieval, the scores and the
@@ -218,15 +218,31 @@ the requirement is that both hold (an intersection of two tests), so no further 
 the risk that one of them fails by chance is stated in the tables below.
 
 *Assumptions, and where they do not hold.* The interval treats the questions as independent draws from
-one population. Here (1) the questions are written from fact tables, many in English-Russian twins of the
-same fact, so they are clustered: with two questions per fact the design effect is up to 2, and with the
-mix actually present it is taken as 1.3 for planning (100 questions then carry the information of about
-77); a cluster-aware interval (`stats.cluster_bootstrap`, clusters = a fact) is reported beside the plain
-one and the number of clusters is printed; (2) the population is this synthetic corpus, not a user's
-documents, so the interval says nothing about another index (that is what `rag calibrate` is for);
-(3) the final set is drawn after the method is frozen, from material not used in development, so the
-draws are independent of the fitting. Per-kind rates (near miss, out of scope, partial) are reported as
-description and are not tested.
+one population. They are not independent here, and this plan does not pretend otherwise:
+
+- **What the data show** (measured on the existing sets, `distinct (document, quote)` pairs): in
+  `retrieval-hard@v2` the 111 answerable questions cover 58 facts (1.9 per fact, never more than 2) and 33
+  document sets (3.4 per set); in `gate-heldout@v2` 96 cover 48 facts (2.0 per fact) and 24 document sets
+  (4.0 per set); in `retrieval-mini@v2` every fact is asked once. The unanswerable questions are likewise
+  written in English-Russian twins. The cluster is therefore the *fact* (size 2) and, above it, the
+  *document* (size about 4).
+- **Design effect.** For clusters of size m with outcome correlation rho, the variance grows by
+  `1 + (m - 1) * rho`. rho has **not been measured**: it lies between 0 (independent) and 1 (a twin
+  always gets the same outcome), so the design effect is anywhere in 1 to 2 for fact clusters and 1 to 4
+  for document clusters. **The factor 1.3 used in this plan is a planning assumption, not an estimate**
+  (it corresponds to rho = 0.3 for pairs, or 0.1 for clusters of four). It will be replaced by a measured
+  value: the correlation of refusal outcomes within a fact and within a document is estimated on the
+  *development* data, and the sizes are revisited with it *before* the final set is written.
+- **Grouping.** Every question carries a `cluster` (the fact) and a `group` (the document or topic). All
+  questions of one fact, and of one document, go into the **same** part (development, calibration or
+  final): a twin in another part would leak the fact. The final set contains at most one question per
+  fact, which removes the twin correlation from the confirmatory sample; intervals are computed on
+  clusters (`stats.cluster_bootstrap`, clusters = documents) beside the plain Wilson interval, and the
+  number of facts, documents and questions is printed with every figure.
+- **The population** is this synthetic corpus, not a user's documents, so the interval says nothing
+  about another index (that is what `rag calibrate` is for). The final set is drawn after the method is
+  frozen from material not used in development, so its draws are independent of the fitting.
+- Per-kind rates (near miss, out of scope, partial) are description, not tests.
 
 **No enlarging after looking.** The sizes below are fixed before the final set is written. After the
 final set has been read nothing is added to it, and a miss is not repaired by more questions: the next
@@ -252,10 +268,11 @@ material).*
 | | final | 200 | 300 | 500 | 0 | the single read |
 | | **total new** | | | **about 904** | | 154 + 250 + 500 |
 
-*What the final part can say*, exact binomial, independent draws (before the clustering penalty). "Point"
-= the chance that the point estimate reaches the target; "interval" = the chance that the one-sided
-bound clears it. Rows: the true rate of the gate; both samples are independent, so the joint chance is the
-product.
+*What the final part can say* if the questions were **independent** draws: an exact binomial
+calculation that is **nominal for this data** and optimistic for clustered questions (the sensitivity
+table below shows how much). "Point" = the chance that the point estimate reaches the target; "interval"
+= the chance that the one-sided bound clears it. Rows: the true rate of the gate; the two samples are
+independent of each other, so the joint chance is the product.
 
 | Final part (U / A) | Correct refusals: refusals needed for point / interval | False refusals: refusals allowed for point / interval |
 |---|---|---|
@@ -271,6 +288,35 @@ product.
 | 90 % / 10 % (exactly at the targets) | 0.33, 0.00 | 0.32, 0.00 | 0.31, 0.00 |
 | 88 % / 12 % (below both) | 0.09, 0.00 | 0.06, 0.00 | 0.04, 0.00 |
 
+*Sensitivity to the planning assumption* (the same calculation with the number of questions divided by
+the design effect; an approximation, since clustered data do not behave exactly like a smaller independent
+sample, and the discrete counts make the figures jump a little). Joint chance of the two criteria,
+"point / interval":
+
+| Option (final U / A) | design effect 1.0 | 1.3 (planning assumption) | 2.0 (twins always agree) |
+|---|---|---|---|
+| 440 (100 / 150), true 96 % / 4 % | 1.00 / 0.47 | 0.99 / 0.28 | 0.98 / 0.05 |
+| 440, true 94 % / 6 % | 0.94 / 0.09 | 0.87 / 0.05 | 0.85 / 0.01 |
+| 610 (150 / 200), true 96 % / 4 % | 1.00 / 0.67 | 1.00 / 0.57 | 0.99 / 0.26 |
+| 610, true 94 % / 6 % | 0.97 / 0.15 | 0.93 / 0.13 | 0.89 / 0.05 |
+| about 900 (200 / 300), true 96 % / 4 % | 1.00 / 0.88 | 1.00 / 0.80 | 1.00 / 0.47 |
+| about 900, true 94 % / 6 % | 0.99 / 0.30 | 0.97 / 0.25 | 0.94 / 0.09 |
+
+So the chance that the *interval* clears depends strongly on a number nobody has measured yet; the point
+column hardly moves, which is why a point estimate alone is the weaker evidence.
+
+**The joint criterion for the two metrics.** The gate is accepted only if *both* hold: correct refusals
+on U and false refusals on A. They are measured on different questions, so each is a separate test, and
+the requirement is their intersection. Consequences: (1) with the *interval* rule each metric is judged
+at the one-sided 97.5 % level; a gate that is at or beyond the target on either metric clears the joint
+rule with probability at most 2.5 %, however the other metric stands (the guarantee of an
+intersection-union test), and no further correction is needed; (2) with the *point* rule there is no such
+guarantee: a gate exactly at both targets passes about a third of the time (0.31 to 0.33 above), and one
+two points short on both passes 4 to 9 % of the time; (3) the chance of passing is the product of the two
+single chances, so a gate that is comfortably good on one metric cannot make up for a miss on the other.
+Which rule makes a gate "accepted" is the owner's decision (section 7); this plan states what each
+rule can and cannot support, and reports both the point estimates and the intervals either way.
+
 Reading: a point-estimate rule passes about a third of the time for a gate that sits exactly at the
 targets and 4 to 9 % of the time for one that misses both by two points, whatever the size; the size
 decides how often the *interval* can clear: at a true 96 % / 4 % it does 47 %, 67 % and 88 % of the time
@@ -281,6 +327,9 @@ chances are lower. So the options buy different things: the minimum can show tha
 outcome and is reported as that. The recommended size buys better odds and a narrower interval (half-width
 about 5 points at 150 U near 90 %, and 3 to 4 at 200 A near 5 %). This is the reason to choose, together with the owner's
 review time; the 700 of the earlier draft was only a budget guess and is not a requirement.
+
+**No volume of new data is approved by this plan.** The three options are there to compare what each
+buys; the choice waits for the checked calculation, the pilot and a measured design effect.
 
 Review time is an assumption of 60 questions an hour (about 7, 10 and 15 hours for 440, 610 and 904
 questions); the 25-question batch gives the measured speed.
@@ -323,15 +372,35 @@ below 0.45 GiB available.
 
 ## 7. What needs the owner
 
-1. Decide the 25 questions of `review_batch_01.md` and tell me how long it took (it sets the data plan).
-2. After checking the calculation (section 4) and the pilot, choose the data option (or give a review budget) and the release rule of section 2 A.
-3. Provide memory for the blocked jobs (section 5), another machine for Ollama, or a hosted key.
-4. Review time for the new calibration and final sets.
+1. Decide the questions of `review_start_5.md` (5) or `review_batch_01.md` (25); the page is blind, the
+   machine view `review_batch_01_machine.md` is for afterwards. Nothing is recorded for you: no decision
+   and no time.
+2. For `en_release-1-same` and its three siblings: whether the two release schedules are a conflict
+   between current documents of one process (the plan assumes it likely, not certain).
+3. After the checked calculation and the pilot: the data option and the release rule of section 2 A,
+   including whether "accepted" rests on the point estimate or on the interval (section 4).
+4. Memory for the blocked jobs (section 5), another machine for Ollama, or a hosted key.
 5. Disk is 97 % full (5.3 GB free).
 
-## 8. Remaining work to v0.2.0
+## 8. What remains, in two separate stages
 
-Review of the queue pull request, then, independent of the owner: nothing else is open that fits this
-machine. Waiting for the owner or for memory: soak with the queue; reviewed dataset version 3; WP0 data
-of the chosen option; WP1 to WP4 of the gate plan; the Ollama run; release notes that say what was met,
-which targets were reached by the point estimate, whether the interval cleared them, and what was not. Quality is **not accepted** until the final set says otherwise.
+**Stage 1: accepting the pull request with the queue** (code, tests, tooling; independent of data).
+- Done: CI green on the latest push (five checks), 2286 tests, bounded stress on the real model, cancellation
+  and hung-model tests at the model itself, HTTP contract and `Retry-After`.
+- Open: (a) your code review of the queue and of the small change that records the replaced wording in the
+  review notes; (b) the system soak with the queue (needs 2.5 GiB available, 3.7 with indexing; refused by
+  the project's gate at 2.37), or your decision that the bounded stress is enough for an Alpha; (c) a
+  decision whether to split the pull request (queue, data tooling, plan) before merging; (d) the defaults
+  `queue_max_waiting` 8, `queue_max_wait_s` 30, `queue_idle_wait_s` 30 are reasonable guesses, not tuned.
+- Not part of this stage: Ollama, the reranker, any data work.
+
+**Stage 2: accepting the quality of the sufficiency gate** (data and measurement; does not depend on the
+queue being merged).
+- Human review of the existing questions and dataset version 3; the three disputed items of the pilot
+  settled (a conflict category if you agree, section 3).
+- A measured design effect on development data; then the choice of data option.
+- New calibration and final sets, sealed, reviewed; WP1 to WP4 of the gate plan; the frozen method and
+  thresholds in an ADR before the final read; one read; the result with sample sizes and both intervals.
+- Quality is **not accepted** until then, and if the targets are missed it stays not accepted and the
+  release stays an Alpha; the sample is not enlarged afterwards.
+- Separate from both: Ollama and hosted end-to-end runs (resources and a key), a lighter reranker, storage.

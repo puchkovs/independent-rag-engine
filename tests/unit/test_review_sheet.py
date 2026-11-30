@@ -108,6 +108,9 @@ def test_decisions_become_reviews_signed_by_the_named_person_only() -> None:
     assert by_id["q2"]["review"]["status"] == "edited"
     assert by_id["q2"]["question"] == "For how many days are copies kept?"
     assert by_id["q2"]["reference_answer"] == "14 days."
+    # the replaced wording is kept in the record, next to the reviewer's own name and date
+    assert "question was: How long are copies kept?" in by_id["q2"]["review"]["notes"]
+    assert by_id["q2"]["review"]["reviewer"] == "Ada Lovelace"
     assert by_id["q3"]["review"]["status"] == "rejected"
     assert data["questions"][0]["review"]["status"] == "unreviewed"  # the input is not mutated
     assert validate_dataset(parse_dataset(updated), CORPUS).ok
